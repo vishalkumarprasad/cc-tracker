@@ -15,6 +15,10 @@
  *   feeTax        tax on the annual fee in %, e.g. 18 for GST
  *   feeMonth      renewal month 1 (Jan) – 12 (Dec); rolls to next year once that month passes; null for LTF
  *   statementDay  day of the month the statement is generated (1–31)
+ *   dueDays       days from statement to payment due date; used when a due date can't be read from the statement
+ *
+ * Gmail auto-fill (Refresh on Home):
+ *   senders       email domains this bank writes from; subdomains match too (alerts@mail.axisbank.com)
  */
 window.CARD_HOLDER = "V K P";
 
@@ -31,6 +35,8 @@ window.CARDS = [
     feeTax: 18,
     feeMonth: 2,
     statementDay: 15,
+    dueDays: 18,
+    senders: ["axisbank.com", "axis.bank.in"],
   },
   {
     id: "hsbc-travelone",
@@ -44,6 +50,8 @@ window.CARDS = [
     feeTax: 18,
     feeMonth: 10,
     statementDay: 26,
+    dueDays: 20,
+    senders: ["hsbc.co.in", "hsbc.bank.in"],
   },
   {
     id: "slice",
@@ -57,6 +65,8 @@ window.CARDS = [
     feeTax: 0,
     feeMonth: null,
     statementDay: 14,
+    dueDays: 15,
+    senders: ["sliceit.com", "slice.bank.in"],
   },
   {
     id: "icici-sapphiro",
@@ -70,6 +80,8 @@ window.CARDS = [
     feeTax: 0,
     feeMonth: null,
     statementDay: 14,
+    dueDays: 18,
+    senders: ["icicibank.com", "icici.bank.in"],
   },
   {
     id: "hdfc-marriott-bonvoy",
@@ -83,5 +95,7 @@ window.CARDS = [
     feeTax: 18,
     feeMonth: 2,
     statementDay: 14,
+    dueDays: 20,
+    senders: ["hdfcbank.net", "hdfcbank.com", "hdfc.bank.in"],
   },
 ];

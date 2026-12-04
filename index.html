@@ -23,26 +23,24 @@
         </div>
       </nav>
 
-      <div class="sync" id="sync" hidden>
-        <button class="sync-btn" id="sync-chip" type="button" aria-haspopup="true" aria-expanded="false">
-          <i class="ico" data-icon="cloud"></i>
-          <span class="sync-dot" aria-hidden="true"></span>
-        </button>
-        <div class="sync-pop" id="sync-pop" role="dialog" aria-label="Google Drive sync" hidden>
-          <p class="sync-status"><span class="sync-dot" aria-hidden="true"></span><span id="sync-text"></span></p>
-          <div class="sync-actions">
-            <button class="pill-btn" id="sync-now" type="button">Sync now</button>
-            <button class="pill-btn" id="sync-disconnect" type="button">Disconnect</button>
-          </div>
-        </div>
-      </div>
-
       <main class="stage-area">
         <!-- ============ Home ============ -->
         <section class="view" id="view-home" aria-labelledby="tab-home">
           <div class="view-head">
             <div>
               <h1 class="view-title">VKP's CC Tracker</h1>
+            </div>
+            <div class="refresh" id="refresh-wrap" hidden>
+              <span class="refresh-status" id="refresh-status" aria-live="polite"></span>
+              <button class="icon-btn round unlock-btn" id="unlock-open" type="button" aria-label="Gmail and statement passwords" title="Gmail &amp; statement passwords">
+                <i class="ico" data-icon="lock"></i>
+              </button>
+              <button class="ghost-btn refresh-btn" id="connect-btn" type="button" title="Choose the Gmail account with your bank emails">
+                <i class="ico" data-icon="mail"></i><span>Connect Gmail</span>
+              </button>
+              <button class="ghost-btn refresh-btn" id="refresh-btn" type="button" title="Read bank emails from Gmail and update all cards">
+                <i class="ico" data-icon="reload"></i><span>Refresh</span>
+              </button>
             </div>
           </div>
 
@@ -161,7 +159,7 @@
         <div class="fact">
           <dt class="label">Unbilled</dt>
           <dd class="fact-value d-unbilled">—</dd>
-          <dd class="sub">No due date yet</dd>
+          <dd class="sub d-unbilled-sub">No due date yet</dd>
         </div>
         <div class="fact">
           <dt class="label">Next statement</dt>
@@ -227,7 +225,7 @@
           </div>
           <div class="fields">
             <div class="field">
-              <span class="field-label">Amount due</span>
+              <span class="field-label">Amount due <span class="src"></span></span>
               <span class="value amount-value"></span>
               <label class="input-wrap">
                 <span class="prefix">₹</span>
@@ -250,10 +248,53 @@
       </article>
     </template>
 
+    <dialog class="dialog" id="unlock-dialog" aria-labelledby="unlock-title">
+      <form class="dialog-body" id="unlock-form" autocomplete="off">
+        <h2 class="dialog-title" id="unlock-title">Gmail &amp; statement passwords</h2>
+
+        <div class="dialog-account">
+          <span class="label">Gmail</span>
+          <span class="dialog-email" id="gmail-account">Not connected</span>
+          <button class="pill-btn" id="gmail-switch" type="button">Connect</button>
+          <button class="pill-btn" id="gmail-disconnect" type="button">Disconnect</button>
+        </div>
+
+        <p class="dialog-note">
+          Statement PDFs are opened with the password each bank's email describes, built from these details.
+          Saved only in this browser.
+        </p>
+
+        <div class="dialog-grid">
+          <label class="dfield"><span class="label">Name on card</span><input name="name" type="text" /></label>
+          <label class="dfield"><span class="label">Date of birth</span><input name="dob" type="date" /></label>
+          <label class="dfield"><span class="label">Mobile</span><input name="mobile" type="tel" inputmode="numeric" /></label>
+          <label class="dfield"><span class="label">PAN</span><input name="pan" type="text" maxlength="10" /></label>
+        </div>
+
+        <div class="unlock-cards" id="unlock-cards">
+          <div class="unlock-head" aria-hidden="true">
+            <span class="label">Card</span>
+            <span class="label">Last digits</span>
+            <span class="label">PDF password</span>
+          </div>
+        </div>
+
+        <div class="unlock-locked" id="unlock-locked" hidden>
+          <span class="label">Couldn't open</span>
+          <ul id="unlock-locked-list"></ul>
+        </div>
+
+        <div class="dialog-actions">
+          <button class="pill-btn" id="unlock-cancel" type="button">Cancel</button>
+          <button class="pill-btn is-primary" id="unlock-save" type="submit">Save</button>
+        </div>
+      </form>
+    </dialog>
+
     <script src="config.js"></script>
     <script src="icons.js"></script>
     <script src="cards.js"></script>
-    <script src="sync.js"></script>
+    <script src="gmail.js"></script>
     <script src="app.js"></script>
   </body>
 </html>
