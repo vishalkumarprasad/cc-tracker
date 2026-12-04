@@ -102,18 +102,20 @@
   }
 
   /*
-   * Card facts from the newest statement that has them (credit limit, statement day, days to pay); cards.js
-   * values are used until a statement has been read. Annual fee and renewal month always come from cards.js.
+   * Card facts from the newest statement that has them (credit limit, statement day, days to pay, last 4 digits).
+   * They're also saved with the setup (settings.js), which is used when this browser has no statements yet.
    */
   function statementFacts(id) {
     let latest = null;
     let withLimit = null;
     let withDue = null;
+    let withDigits = null;
     for (const s of Object.values(state.auto.statements)) {
       if (!s || s.card !== id || !s.statementDate) continue;
       if (!latest || s.statementDate > latest.statementDate) latest = s;
       if (s.limit > 0 && (!withLimit || s.statementDate > withLimit.statementDate)) withLimit = s;
       if (s.dueFound && (!withDue || s.statementDate > withDue.statementDate)) withDue = s;
+      if (s.last4 && (!withDigits || s.statementDate > withDigits.statementDate)) withDigits = s;
     }
     const f = {};
     if (latest) {
@@ -125,7 +127,42 @@
       f.limitFrom = withLimit.statementDate;
     }
     if (withDue) f.dueDays = Math.round((parseDate(withDue.dueDate) - parseDate(withDue.statementDate)) / DAY_MS);
+    if (withDigits) f.last4 = withDigits.last4;
+    if (latest) f.lastStatement = latest.statementDate;
     return f;
+  }
+
+  // A card's statements stopped coming (none for over 45 days): its data is shown as "stale".
+  const STALE_DAYS = 45;
+  function staleOf(card) {
+    const f = factsOf(card);
+    const last = [f.lastStatement, card.lastStatement].filter(Boolean).sort().pop();
+    return last && daysUntil(parseDate(last)) < -STALE_DAYS ? last : "";
+  }
+
+  // "Axis •••• 1234" once a statement has shown the card's last 4 digits; "· stale" when statements stopped.
+  function bankLine(card) {
+    const last4 = factsOf(card).last4;
+    return card.bank + (last4 ? " •••• " + last4 : "") + (staleOf(card) ? " · stale" : "");
+  }
+
+  // After a Refresh: for a card whose statements stopped, ask whether it's closed (once per last statement).
+  function askAboutStale() {
+    for (const card of cards) {
+      const last = staleOf(card);
+      if (!last || card.staleAck === last || Settings.cards().find((c) => c.id === card.id)?.staleAck === last) continue;
+      const closed = confirm(
+        "No statement for " + card.bank + " " + card.name + " since " + fullDate.format(parseDate(last)) + ".\n\nIs this card closed?\n\nOK removes it from the app. Cancel keeps it, marked as stale.",
+      );
+      if (closed) {
+        Settings.removeCard(card.id);
+        Settings.flush()
+          .catch(() => {})
+          .finally(() => location.reload());
+        return;
+      }
+      Settings.ackStale(card.id);
+    }
   }
 
   // Bills, unbilled amounts and card facts from the Refresh records; recalculated after every change (refresh()).
@@ -314,7 +351,7 @@
     img.addEventListener("load", () => {
       el.classList.toggle("is-portrait", img.naturalHeight > img.naturalWidth);
     });
-    el.querySelector(".bank").textContent = card.bank;
+    el.querySelector(".bank").textContent = bankLine(card);
     el.querySelector(".name").textContent = card.name;
     applyHolder(el.querySelector(".holder"), card);
 
@@ -345,6 +382,7 @@
       const due = parseDate(e.dueDate);
 
       t.el.dataset.tone = s.tone;
+      t.el.querySelector(".bank").textContent = bankLine(card);
       t.el.classList.toggle("is-paid", e.paid);
       t.el.querySelector(".pill").textContent = s.label;
       t.toggle.setAttribute("aria-checked", String(e.paid));
@@ -402,7 +440,7 @@
     btn.style.setProperty("--accent", card.accent || "#888");
     btn.querySelector(".row-thumb img").src = card.image;
     btn.querySelector(".row-title").textContent = card.name;
-    btn.querySelector(".row-bank").textContent = card.bank;
+    btn.querySelector(".row-bank").textContent = bankLine(card);
     btn.setAttribute("aria-label", card.bank + " " + card.name + " — open card details");
     btn.addEventListener("click", () => {
       selectedId = card.id;
@@ -430,6 +468,7 @@
       unbilled += bal.unbilled;
 
       const row = rows.get(card.id);
+      row.querySelector(".row-bank").textContent = bankLine(card);
       const pct = limit ? (bal.total / limit) * 100 : 0;
       row.querySelector(".row-out").textContent = money(bal.total);
       row.querySelector(".row-pct").textContent = limit ? pctText(pct) : "—";
@@ -483,13 +522,17 @@
     const q = (c) => panel.querySelector("." + c);
     const thumb = q("d-thumb");
     if (thumb.getAttribute("src") !== card.image) thumb.src = card.image;
-    q("d-name").textContent = card.bank + " " + card.name;
+    q("d-name").textContent = card.bank + " " + card.name + (factsOf(card).last4 ? " •••• " + factsOf(card).last4 : "");
     const limit = limitOf(card);
     const bal = balanceFor(card.id);
 
     const facts = factsOf(card);
     q("d-limit").textContent = limit === null ? "—" : money(limit);
-    q("d-limit-sub").textContent = facts.limitFrom ? "From statement of " + shortDate.format(parseDate(facts.limitFrom)) : "";
+    q("d-limit-sub").textContent = facts.limitFrom
+      ? "From statement of " + shortDate.format(parseDate(facts.limitFrom))
+      : facts.limit
+        ? "From your statements"
+        : "Read from your next statement";
     q("d-outstanding").textContent = money(bal.total);
     q("d-billed").textContent = money(bal.billed);
     q("d-billed-sub").textContent = bal.nextDue
@@ -555,7 +598,7 @@
     }
     detailImg.alt = card.bank + " " + card.name + " credit card";
     applyHolder($("detail-holder"), card);
-    $("detail-title").textContent = card.bank + " " + card.name;
+    $("detail-title").textContent = card.bank + " " + card.name + (factsOf(card).last4 ? " •••• " + factsOf(card).last4 : "");
   }
 
   function renderDetail() {
@@ -804,9 +847,8 @@
 
   const refreshWrap = $("refresh-wrap");
   const refreshBtn = $("refresh-btn");
-  const connectBtn = $("connect-btn");
+  const logoutBtn = $("logout-btn");
   const refreshStatus = $("refresh-status");
-  const settingsBtn = $("settings-open");
   const stamp = new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
   const clock = new Intl.DateTimeFormat("en-IN", { hour: "numeric", minute: "2-digit" });
   let gmailStatus = { state: "idle", text: "" };
@@ -818,40 +860,37 @@
     return "Updated " + (monthKeyOf(d) === monthKeyOf(today()) && d.getDate() === today().getDate() ? clock : stamp).format(d);
   }
 
-  // Not connected: "Connect Google". Connected: Refresh. ⚙ (setup) whenever there's a setup.
+  // Once set up: Refresh (signs in with a quick Google popup when needed) and Log out.
   function renderGmailStatus() {
     const { state: s, text } = gmailStatus;
     const acct = GmailFetch.account();
     const busy = s === "running";
     refreshWrap.dataset.state = s;
-    connectBtn.hidden = !!acct;
-    refreshBtn.hidden = !acct;
-    settingsBtn.hidden = !cards.length;
-    connectBtn.disabled = refreshBtn.disabled = busy;
-    refreshBtn.setAttribute("aria-busy", String(busy && !!acct));
-    refreshBtn.title = acct ? "Read bank emails from " + acct + " and update all cards" : "";
+    refreshWrap.hidden = !cards.length;
+    refreshBtn.disabled = logoutBtn.disabled = busy;
+    refreshBtn.setAttribute("aria-busy", String(busy));
+    refreshBtn.title = "Read bank emails" + (acct ? " from " + acct : "") + " and update all cards";
     refreshStatus.textContent =
       busy || s === "error" || s === "connected" ? text :
-      !acct ? "Google not connected" :
       s === "done" || s === "warn" ? refreshedText() + " · " + text :
       refreshedText();
-    settingsBtn.toggleAttribute("data-alert", GmailFetch.locked().length > 0);
   }
 
-  // Refresh hands over the updated email records; bills are recalculated from them on render.
+  // Refresh hands over the updated email records; bills are recalculated from them on render, and what the newest
+  // statements show is saved with the setup (Drive).
   function saveAuto(auto) {
     state.auto = Object.assign(emptyAuto(), auto);
     save();
+    for (const c of Settings.cards()) Settings.updateFacts(c.id, statementFacts(c.id));
     refresh();
   }
 
   if (window.GmailFetch && GmailFetch.available()) {
-    refreshWrap.hidden = false;
     refreshBtn.addEventListener("click", () => GmailFetch.refresh());
-    connectBtn.addEventListener("click", () => GmailFetch.signIn());
-    settingsBtn.addEventListener("click", () => Setup.open());
+    logoutBtn.addEventListener("click", () => Setup.logout());
     GmailFetch.init({
-      cards: () => cards.map(factsOf),
+      // The saved setup (not this page's list): setup reads emails for new cards before reloading.
+      cards: () => Settings.cards().map((c) => Object.assign({}, c, statementFacts(c.id))),
       getAuto: () => state.auto,
       save: saveAuto,
       onConnected: (email) => Setup.onConnected(email),
@@ -860,7 +899,8 @@
         try {
           await Settings.sync();
           if (Settings.cardsChangedSinceLoad()) {
-            Setup.reload();
+            // Cards were changed on another device: read emails for the new list, then reload to show it.
+            setTimeout(() => Setup.refreshThenReload(), 0);
             return false;
           }
         } catch {
@@ -872,6 +912,7 @@
         gmailStatus = s;
         renderGmailStatus();
         Setup.onStatus(s);
+        if ((s.state === "done" || s.state === "warn") && !document.body.classList.contains("is-gated")) setTimeout(askAboutStale, 50);
       },
     });
     renderGmailStatus();

@@ -11,20 +11,20 @@ http://localhost:8080). The first time, the app is greyed out behind one button,
 1. **Connect** — Google's account chooser, then one consent screen with two permissions: read your email
    (`gmail.readonly`) and the app's own hidden Drive folder (`drive.appdata` — it can't see anything else in Drive).
    Use the account that receives your credit card emails; it can be a separate, bank-only account.
-2. **Setup** — if that account already has a saved setup, it's restored and you go straight to the app. Otherwise
-   the app scans the last 3 months of Gmail and lists the credit cards it found (by bank and last 4 digits, from
-   alerts and statements). Tick the ones to track, or **Add a card** that wasn't found. For each card fill in what
-   emails can't tell: card name, last digits (4–6; HSBC-style passwords need 6), annual fee (before GST), GST %,
-   renewal month, and optionally the credit limit, statement day and PDF password. Known cards (`CARD_PRESETS` in
-   `cards.js`) fill these in from their name. The statement day is required for a card with no statements in Gmail.
-   Then your name on card, date of birth and mobile — used to open password-protected statements.
-3. **Save & refresh** — the setup is saved in this browser and in a hidden file in that account's Drive, the app
-   shows just the cards you chose, and a Refresh runs.
+2. **Setup** — if that account already has a saved setup, it's restored, your emails are read and you go straight
+   to the app. Otherwise the app scans the last 3 months of Gmail for the cards in `cards.js` and lists the ones
+   with at least one statement (a card without statements can't be tracked). Tick the ones to track and enter each card's annual fee (before GST; 18% GST is always added) and, if
+   it isn't free, the month it renews. Each card's statement password pattern (`cards.js`) decides what else is
+   asked: name on card, date of birth, mobile, or card digits (HSBC: last 6).
+3. **Save & refresh** — the setup is saved in this browser and in a hidden file in that account's Drive, your
+   emails are read — which adds what the statements show (credit limit, statement day, days to pay, last 4
+   digits) to the saved setup — and the app shows just the cards you chose.
 
-The Google sign-in is kept in memory only, so every visit starts greyed out with **Continue as you@gmail.com** — one
-click, a quick Google popup without the consent screen — and then a Refresh. On another device (or after clearing
-the browser) just Connect again: the setup comes back from Drive and Refresh rebuilds the rest from Gmail. **⚙** on
-Home reopens the setup to change cards or details, scan again, switch account or disconnect.
+After that the app opens straight away with your saved data. The header has **Refresh** and **Log out**. The Google
+sign-in is kept in memory only, so the first Refresh of a visit asks Google again (a quick popup, no consent
+screen). On another device (or after clearing the browser) just Connect again: the setup comes back from Drive and
+the rest is read from Gmail. To change the cards or their details, Log out and choose to delete the setup from
+Drive, then connect again.
 
 ## Use
 
@@ -35,7 +35,7 @@ and the nav icons jump straight to a page. Pages:
 
 - **Home** — total outstanding split into billed and unbilled, then one table (highest outstanding first) with each
   card's outstanding, utilisation of its limit, annual fee (incl. GST) and next renewal month. Tap a row to open
-  that card. **Refresh** (top right) reads new emails.
+  that card. **Refresh** (top right) reads new emails; **Log out** removes everything from this browser.
 - **Monthly** — the bill each card has due in one month (amount and due date come from Gmail). Toggle **paid** to
   correct it by hand; ‹ › browse earlier months.
 - **Cards** — one card at a time: available limit, total limit, outstanding, billed, unbilled, next statement and
@@ -56,19 +56,19 @@ re-confirms the same account (a popup may flash). Each Refresh:
 
 1. Brings the setup up to date with Drive (changes made on another device), then reads the last 3 months of
    emails from the banks' domains only. Emails already read on this device are skipped.
-2. Uses an email only if it's from a bank's sender domain (`BANKS` in `cards.js`, subdomains included) **and**
+2. Uses an email only if it's from a bank's sender domain (`senders` in `cards.js`, subdomains included) **and**
    Gmail's own check confirms it (DKIM or DMARC pass for that domain), so anyone emailing you a fake "payment
    received" or statement is ignored (Refresh shows how many failed the check). Bank emails auto-forwarded by a Gmail
-   filter keep their signature and still pass; manually forwarded ones don't. With several cards from one bank, the
-   last digits decide.
+   filter keep their signature and still pass; manually forwarded ones don't.
 3. Sorts them into transaction alerts, refunds/reversals, payment confirmations and statements. OTPs, declined
    transactions, payment reminders, offers and debit card / bank account alerts are ignored.
-4. Statements: opens the attached PDF with the password the email describes (e.g. "first four letters of your name
-   in capitals followed by your date of birth in DDMM format"), built from your setup details. If the hint can't be
-   understood, common Indian bank patterns are tried, then the card's PDF password from setup. The total due,
-   minimum due, statement date, due date and credit limit are found by their labels; with no readable PDF, the
-   same values are looked for in the email itself. Statements that still can't be opened are listed in setup
-   (⚙ shows a dot), with the bank's password hint.
+4. Statements: opens the attached PDF with the card's password pattern from `cards.js`, built from your setup
+   details; failing that, the password the email describes, then common Indian bank patterns. The total due (the
+   minimum due is ignored), statement date, due date, credit limit and card's last 4 digits are found by their
+   labels, preferring the first page. Statements without readable labels fall back to their layout: the statement
+   period for the statement date, the first page-1 date 10–40 days later for the due date, and available limit +
+   total due for the credit limit. Dates printed without a year get it from the statement date. With no readable
+   PDF, the same values are looked for in the email itself. Refresh shows how many statements couldn't be opened.
 5. Works out, per card:
    - **Bills** — each statement's total, shown in the month it's due. With no statement for a closed cycle, the
      bill is estimated as that cycle's transactions minus refunds (marked "estimated"). A statement found later
@@ -77,19 +77,24 @@ re-confirms the same account (a popup may flash). Each Refresh:
      unpaid bill followed by a newer statement counts as carried into that statement. A **Paid** toggled by hand
      wins until a later Refresh changes that bill.
    - **Unbilled** — transactions minus refunds since the last statement.
-   - **Card details** — credit limit, statement day and days to pay from the newest statement that shows them
-     (Cards shows "From statement of …" under the limit); the setup values are used until then. Annual fee and
-     renewal month always come from setup.
+   - **Card details** — credit limit, statement day, days to pay and the last 4 digits (shown next to the bank)
+     from the newest statement that shows them, saved with the setup in Drive and updated by every Refresh.
+     Annual fee and renewal month come from setup.
+   - **Stale cards** — if a tracked card has had no statement for over 45 days, Refresh asks whether it's closed:
+     yes removes it from the setup, no keeps its last data marked "stale" (and doesn't ask again until a newer
+     statement arrives).
 
 ## Where data lives
 
-- **Setup** (cards, their details, your name / date of birth / mobile, PDF passwords) and **Paid** toggles — this
-  browser and a hidden app-only file in the connected account's Google Drive.
+- **Setup** (tracked cards, annual fee and renewal month, what statements show, your name / date of birth /
+  mobile and card digits a statement password needs) and **Paid** toggles — this browser and a hidden app-only file in the connected
+  account's Google Drive. Paid toggles reach Drive with the next Refresh.
 - **Email results** (transactions, statements) — this browser only; Refresh rebuilds them from Gmail.
 - **Google sign-in** — memory only (gone when the page closes).
 
-**Disconnect** (⚙) signs out, revokes the app's access to your Google account and deletes everything it stored in
-this browser; it also offers to delete the setup from Drive. Use it before leaving a shared computer.
+**Log out** revokes the app's access to your Google account (Google may flash its popup first) and deletes
+everything it stored in this browser; it also offers to delete the setup from Drive. Saved balances show without
+signing in until you log out, so log out before leaving a shared computer.
 
 ## Security
 
@@ -122,14 +127,16 @@ this browser; it also offers to delete the setup from Drive. Use it before leavi
    served from, e.g. `https://vishalkumarprasad.com` and `http://localhost:8080` (no redirect URIs needed).
 6. Paste the Client ID into `config.js` → `googleClientId`.
 
-## Banks and known cards (`cards.js`)
+## Cards (`cards.js`)
 
-- `BANKS` — issuers the app recognises: `name`, `senders` (email domains), `accent` and `dueDays` (usual days from
-  statement to due date, used until a statement shows the real one). Add a bank (or a domain) here if its emails
-  aren't recognised.
-- `CARD_PRESETS` — known cards with a picture in `images/` (PNG with transparent rounded corners looks best), the
-  cardholder text position (`holder: { x | right, y, color }` for `CARD_HOLDER`, "V K P") and default fee, renewal
-  month, limit and statement day for setup. Cards without a preset get a plain generated picture.
+`CARDS` lists the cards the app knows, with fixed facts only; setup offers the ones whose emails it finds. To add
+a card, add an entry and its picture in `images/` (PNG with transparent rounded corners looks best); to remove one,
+delete its entry. Each entry has `id` (stable key for saved data), `bank` and `name`, `image`, `accent`, `holder`
+(where the cardholder text `CARD_HOLDER`, "V K P", sits on the picture), `senders` (the bank's email domains —
+only emails Gmail confirms come from one of them are used) and `password`: how its statement PDF password is
+built, e.g. `"NAME4+DDMM"` (parts: `NAME4` / `name4` first 4 letters of the name in capitals / lowercase, `DDMM` /
+`DDMMYY` / `DDMMYYYY` date of birth, `CARD6` / `CARD4` last card digits, `MOBILE4` / `MOBILE10`; several patterns
+are tried in order). Everything personal — fee, renewal month, limit, statement day — lives in the Drive setup.
 
 The fonts (Source Code Pro, Iceland) are bundled in `fonts/` (SIL OFL 1.1); icons are Ant Design outlined (MIT,
 `ICONS-LICENSE.txt`) in `icons.js`; pdf.js is bundled in `vendor/pdfjs/` (Apache-2.0) and loaded only when a

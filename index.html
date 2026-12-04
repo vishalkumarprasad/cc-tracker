@@ -32,14 +32,11 @@
             </div>
             <div class="refresh" id="refresh-wrap" hidden>
               <span class="refresh-status" id="refresh-status" aria-live="polite"></span>
-              <button class="icon-btn round unlock-btn" id="settings-open" type="button" aria-label="Setup: cards and details" title="Setup: cards and details">
-                <i class="ico" data-icon="setting"></i>
-              </button>
-              <button class="ghost-btn refresh-btn" id="connect-btn" type="button" title="Connect the Google account with your bank emails">
-                <i class="ico" data-icon="mail"></i><span>Connect Google</span>
-              </button>
               <button class="ghost-btn refresh-btn" id="refresh-btn" type="button" title="Read bank emails from Gmail and update all cards">
                 <i class="ico" data-icon="reload"></i><span>Refresh</span>
+              </button>
+              <button class="ghost-btn refresh-btn" id="logout-btn" type="button" title="Log out and remove this app's data from this browser">
+                <i class="ico" data-icon="logout"></i><span>Log out</span>
               </button>
             </div>
           </div>
@@ -241,9 +238,8 @@
             your dues, and keeps your setup in a hidden app-only folder in that account's Drive.
           </p>
           <button class="pill-btn is-primary gate-btn" id="gate-connect" type="button">
-            <i class="ico" data-icon="mail"></i> <span id="gate-connect-text">Connect Google</span>
+            <i class="ico" data-icon="mail"></i> Connect Google
           </button>
-          <button class="ghost-btn" id="gate-other" type="button" hidden>Use another account</button>
           <p class="gate-status" id="gate-status" aria-live="polite"></p>
         </section>
 
@@ -267,32 +263,24 @@
 
           <div class="setup-scan">
             <span id="setup-scan-status" aria-live="polite"></span>
-            <button class="pill-btn" id="setup-scan" type="button">Scan Gmail</button>
+            <button class="pill-btn" id="setup-scan" type="button">Scan again</button>
           </div>
 
           <div class="setup-cards" id="setup-cards"></div>
-          <button class="ghost-btn setup-add" id="setup-add" type="button">+ Add a card</button>
 
-          <fieldset class="setup-profile">
-            <legend class="label">Your details — to open password-protected statements</legend>
+          <fieldset class="setup-profile" id="setup-profile" hidden>
+            <legend class="label">To open your statement PDFs</legend>
             <div class="dialog-grid three">
-              <label class="dfield"><span class="label">Name on card</span><input name="name" type="text" /></label>
-              <label class="dfield"><span class="label">Date of birth</span><input name="dob" type="date" /></label>
-              <label class="dfield"><span class="label">Mobile</span><input name="mobile" type="tel" inputmode="numeric" /></label>
+              <label class="dfield" data-need="name" hidden><span class="label">Name on card<span class="req"> *</span></span><input name="name" type="text" /></label>
+              <label class="dfield" data-need="dob" hidden><span class="label">Date of birth<span class="req"> *</span></span><input name="dob" type="date" /></label>
+              <label class="dfield" data-need="mobile" hidden><span class="label">Mobile<span class="req"> *</span></span><input name="mobile" type="tel" inputmode="numeric" /></label>
             </div>
           </fieldset>
 
-          <div class="unlock-locked" id="setup-locked" hidden>
-            <span class="label">Statements that couldn't be opened</span>
-            <ul id="setup-locked-list"></ul>
-          </div>
-
-          <p class="dialog-note">Saved in this browser and in a hidden app-only file in your Google Drive, so connecting on
+          <p class="dialog-note">Saved in this browser and in a hidden app-only file in your Google Drive, so logging in on
             another device brings it back.</p>
           <p class="setup-error" id="setup-error" aria-live="assertive"></p>
           <div class="dialog-actions">
-            <button class="pill-btn" id="setup-disconnect" type="button">Disconnect</button>
-            <button class="pill-btn" id="setup-cancel" type="button">Cancel</button>
             <button class="pill-btn is-primary" id="setup-save" type="submit">Save &amp; refresh</button>
           </div>
         </form>

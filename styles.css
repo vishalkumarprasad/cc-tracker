@@ -368,23 +368,6 @@ html {
   }
 }
 
-.unlock-btn {
-  position: relative;
-}
-
-/* Dot on the key when a statement PDF couldn't be opened */
-.unlock-btn[data-alert]::after {
-  content: "";
-  position: absolute;
-  top: 0;
-  right: 0;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--soon);
-  box-shadow: 0 0 0 2px var(--bg);
-}
-
 .src {
   color: var(--faint);
 }
@@ -613,16 +596,6 @@ body.is-gated .stage-area {
   display: none;
 }
 
-.setup-remove {
-  align-self: end;
-  flex: 0 0 auto;
-  height: 34px;
-}
-
-.setup-add {
-  align-self: flex-start;
-}
-
 .setup-profile {
   margin: 0;
   padding: 0;
@@ -634,6 +607,10 @@ body.is-gated .stage-area {
   padding: 0;
 }
 
+.req {
+  color: var(--soon);
+}
+
 .setup-error {
   min-height: 1.2em;
   font-size: 12px;
@@ -642,40 +619,6 @@ body.is-gated .stage-area {
 
 .setup-error:empty {
   display: none;
-}
-
-.unlock-locked {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.unlock-locked ul {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  max-height: 170px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  overflow: auto;
-}
-
-.unlock-locked li {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  padding: 8px 10px;
-  border-radius: 8px;
-  background: var(--panel);
-  font-size: 12px;
-  line-height: 1.45;
-  color: var(--muted);
-}
-
-.unlock-locked strong {
-  font-weight: 500;
-  color: var(--soon);
 }
 
 .dialog-actions {

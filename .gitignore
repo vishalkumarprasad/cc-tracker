@@ -1,0 +1,4 @@
+# Real statements / emails used to tune parsing — never commit them
+samples/
+.DS_Store
+.idea/

@@ -28,7 +28,7 @@
   const SEEN_KEY = "vkp-cc-tracker:gmail-seen";
   const LOCKED_KEY = "vkp-cc-tracker:gmail-locked";
   // Bump when parsing changes so already-read emails are read again.
-  const PARSER_VERSION = 3;
+  const PARSER_VERSION = 5;
   const LOOKBACK_MONTHS = 3;
   const KEEP_DAYS = 400;
   const DAY_MS = 86400000;
@@ -279,10 +279,45 @@
     [{ type: "name", n: 4, case: "any" }, { type: "mobile", n: 4 }],
   ];
 
-  // Passwords to try, best first: one that worked before, the typed one, the hint, then common patterns.
+  /*
+   * A card's password pattern from cards.js ("NAME4+DDMM") as parts expand() understands, or null if it has an
+   * unknown part. NAME4 = first 4 letters in capitals, name4 = lowercase; DDMM / DDMMYY / DDMMYYYY / MMDD = date
+   * of birth; CARD6 = last 6 card digits; MOBILE4 = last 4 mobile digits.
+   */
+  function patternParts(pattern) {
+    const parts = [];
+    for (const t of String(pattern).split("+").map((x) => x.trim())) {
+      let m;
+      if ((m = /^(NAME|name)(\d+)$/.exec(t))) parts.push({ type: "name", n: Number(m[2]), case: m[1] === "NAME" ? "upper" : "lower" });
+      else if (/^(DDMM|DDMMYY|DDMMYYYY|MMDD)$/.test(t)) parts.push({ type: "dob", formats: [t] });
+      else if ((m = /^CARD(\d+)$/.exec(t))) parts.push({ type: "card", n: Number(m[1]) });
+      else if ((m = /^MOBILE(\d+)$/.exec(t))) parts.push({ type: "mobile", n: Number(m[1]) });
+      else return null;
+    }
+    return parts.length ? parts : null;
+  }
+
+  // The details a card's password patterns need: [{ type: "name" | "dob" | "mobile" | "card", n }].
+  function patternNeeds(card) {
+    const needs = new Map();
+    for (const p of [].concat(card.password || [])) {
+      for (const part of patternParts(p) || []) {
+        const cur = needs.get(part.type);
+        needs.set(part.type, { type: part.type, n: Math.max(part.n || 0, cur ? cur.n : 0) });
+      }
+    }
+    return [...needs.values()];
+  }
+
+  // Passwords to try, best first: one that worked before, the card's patterns (cards.js), the email's hint, then
+  // common patterns.
   function passwordCandidates(card, hint, unlock) {
     const own = (unlock.cards || {})[card.id] || {};
-    const list = [own.learned, own.password];
+    const list = [own.learned];
+    for (const p of [].concat(card.password || [])) {
+      const parts = patternParts(p);
+      if (parts) list.push(...combine(parts, card, unlock));
+    }
     const parts = parseHint(hint);
     if (parts.length) list.push(...combine(parts, card, unlock));
     for (const p of COMMON) list.push(...combine(p, card, unlock));
@@ -369,8 +404,12 @@
   function buildLine(page, y, items) {
     let text = "";
     const spans = [];
+    let prev = null;
     for (const it of items) {
-      if (text) text += " ";
+      // Paise drawn as a separate piece right after the rupees ("469" + ".00") belong to the same number.
+      const joined = prev && /\d$/.test(prev.s) && /^[.,]\d/.test(it.s) && it.x - (prev.x + prev.w) < 3;
+      if (text && !joined) text += " ";
+      prev = it;
       spans.push({ start: text.length, end: text.length + it.s.length, it });
       text += it.s;
     }
@@ -396,8 +435,10 @@
     [
       "\\b(\\d{4})-(\\d{2})-(\\d{2})\\b",
       "\\b(\\d{1,2})[/\\-.](\\d{1,2})[/\\-.](\\d{4}|\\d{2})\\b",
-      "\\b(\\d{1,2})(?:st|nd|rd|th)?[\\s\\-/,]*" + MON + "[\\s\\-/,]*(\\d{4}|\\d{2})\\b",
+      "\\b(\\d{1,2})(?:st|nd|rd|th)?[\\s\\-/,]*" + MON + "[\\s\\-/,']*(\\d{4}|\\d{2})\\b",
       "\\b" + MON + "\\s+(\\d{1,2})(?:st|nd|rd|th)?,?\\s+(\\d{4})\\b",
+      // No year ("Due on 1 Dec"): completed from the statement date by completeDates().
+      "\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+" + MON + "(?![\\s\\-/,']*\\d)",
     ].join("|"),
     "gi",
   );
@@ -417,7 +458,29 @@
     if (g[4]) return toIso(g[6], g[5], g[4]);
     if (g[7]) return toIso(g[9], MONTHS[g[8].slice(0, 3).toLowerCase()], g[7]);
     if (g[10]) return toIso(g[12], MONTHS[g[10].slice(0, 3).toLowerCase()], g[11]);
+    if (g[13]) {
+      const m = MONTHS[g[14].slice(0, 3).toLowerCase()];
+      const d = Number(g[13]);
+      return m && d >= 1 && d <= 31 ? "--" + pad(m) + "-" + pad(d) : null;
+    }
     return null;
+  }
+
+  // Gives a year to "--MM-DD" dates: the statement date is on or before the email; the due date is after it.
+  const partial = (v) => typeof v === "string" && v.startsWith("--");
+  function withYear(v, ref, after) {
+    const [y] = ref.split("-").map(Number);
+    for (const year of after ? [y, y + 1] : [y, y - 1]) {
+      const iso = toIso(year, v.slice(2, 4), v.slice(5, 7));
+      if (iso && (after ? iso >= ref : iso <= ref)) return iso;
+    }
+    return null;
+  }
+
+  function completeDates(values, refDay) {
+    if (partial(values.statementDate)) values.statementDate = withYear(values.statementDate, refDay, false);
+    if (partial(values.due)) values.due = withYear(values.due, values.statementDate || refDay, true);
+    return values;
   }
 
   function tokens(text, type, loose) {
@@ -452,13 +515,14 @@
         /(?:total\s+)?amount\s+payable/i,
         /total\s+outstanding/i,
         /closing\s+balance/i,
+        /net\s+outstanding\s+balance/i,
         /new\s+balance/i,
         /statement\s+balance/i,
       ],
       skipIfBefore: /min/i,
     },
-    min: { type: "amount", labels: [/min(?:imum)?\.?\s*(?:amount|amt\.?)?\s*(?:due|payable)/i] },
-    due: { type: "date", labels: [/(?:payment\s+)?due\s+date/i, /pay\s+by\s+date/i, /payment\s+due\s+on/i, /due\s+by/i] },
+    due: { type: "date", labels: [/(?:payment\s+)?due\s+date/i, /pay\s+by\s+date/i, /\bdue\s+on\b/i, /due\s+by/i] },
+    available: { type: "limit", labels: [/available\s+credit\s+limit/i] },
     limit: {
       type: "limit",
       labels: [/(?:total\s+)?credit\s+limit/i, /card\s+limit/i],
@@ -484,8 +548,11 @@
   // Layout match: a value to the right on the same line, or in a line just below under the label (table header).
   function findInLines(lines, field) {
     let best = null;
-    const consider = (score, value) => {
-      if (!best || score < best.score) best = { score, value };
+    // Lower is better. The summary is on the first page (later pages hold examples and terms), and a date with its
+    // year beats one without.
+    const consider = (score, value, page) => {
+      score += (page - 1) * 1000 + (partial(value) ? 30 : 0);
+      if (!best || score < best.score) best = { score, value, page };
     };
     const cache = new Map();
     const lineTokens = (line) => {
@@ -501,8 +568,9 @@
       for (const m of labelMatches(L.text, field)) {
         const lx0 = xAt(L, m.index);
         const lx1 = xAt(L, m.end);
+        // A value on the label's own line, to its right, is the strongest match ("Total amount due ₹ 469.00").
         const right = lineTokens(L).find((t) => t.start >= m.end);
-        if (right) consider(Math.max(0, right.x0 - lx1), right.value);
+        if (right) consider(Math.max(0, right.x0 - lx1) * 0.25, right.value, L.page);
         for (const B of lines) {
           if (B.page !== L.page || B.y >= L.y - 1 || L.y - B.y > 45) continue;
           for (const t of lineTokens(B)) {
@@ -510,12 +578,12 @@
             const lc = (lx0 + lx1) / 2;
             const reach = Math.max(lx1 - lx0, t.x1 - t.x0) / 2 + 25;
             if (Math.abs(vc - lc) > reach) continue;
-            consider((L.y - B.y) * 1.5 + Math.abs(vc - lc) * 0.5 + 10, t.value);
+            consider((L.y - B.y) * 1.5 + Math.abs(vc - lc) * 0.5 + 10, t.value, L.page);
           }
         }
       }
     }
-    return best ? best.value : null;
+    return best;
   }
 
   // Reading-order match: the first value within a short distance after the label.
@@ -529,27 +597,55 @@
     return best ? best.value : null;
   }
 
+  // The end of the statement period: labelled ("Statement period: 15 Oct to 14 Nov 2026"), or a bare
+  // "15 OCT - 14 NOV" near the top of the statement.
   function statementPeriodEnd(text) {
-    const m = /statement\s+period\s*:?\s*(.{6,20}?)\s*(?:to|-|–)\s*(.{6,20})/i.exec(text);
-    if (!m) return null;
-    const t = tokens(m[2], "date")[0];
+    const labelled = /statement\s+period\s*:?\s*(.{6,24}?)\s*(?:to|-|–)\s*(.{6,24})/i.exec(text);
+    const bare = new RegExp("\\b\\d{1,2}\\s+" + MON + "(?:,?\\s+\\d{4})?\\s*(?:-|–|to)\\s*(\\d{1,2}\\s+" + MON + "(?:,?\\s+'?\\d{2,4})?)", "i").exec(text.slice(0, 2000));
+    const end = labelled ? labelled[2] : bare ? bare[2] : "";
+    const t = tokens(end, "date")[0];
     return t ? t.value : null;
   }
 
-  // Generic extraction from a statement's text lines (PDF) or plain text (email body).
-  function extractValues(lines, text, loose) {
-    const get = (f) => (lines ? findInLines(lines, f) : null) ?? findInText(text, f, loose);
-    const values = {
-      total: get(FIELDS.total),
-      min: get(FIELDS.min),
-      due: get(FIELDS.due),
-      statementDate: get(FIELDS.statementDate) || statementPeriodEnd(text),
-      limit: get(FIELDS.limit),
-    };
-    if (values.total !== null && values.min !== null && values.min > values.total && values.total >= 0) {
-      [values.total, values.min] = [values.min, values.total];
+  /*
+   * Generic extraction from a statement's text lines (PDF) or plain text (email body): total due (the minimum due
+   * is ignored), due date, statement date, credit limit and the card's last 4 digits. refDay (the email's date)
+   * gives a year to dates printed without one.
+   */
+  function extractValues(lines, text, loose, refDay) {
+    refDay = refDay || todayIso();
+    const found = (f) => (lines ? findInLines(lines, f) : null);
+    const onFirstPage = (r) => (r && r.page === 1 ? r.value : null);
+    const anywhere = (r, f) => (r ? r.value : findInText(text, f, loose));
+    const firstPage = lines ? lines.filter((l) => l.page === 1).map((l) => l.text).join("\n") : text;
+    // Card numbers printed with spaced-out characters ("X X X X 4 0 3 3").
+    const unspaced = text.replace(/(?<=\b[Xx*\d]) (?=[Xx*\d]\b)/g, "");
+
+    // Labels on the first page win; later pages mostly hold terms and worked examples with their own dates.
+    const sd = found(FIELDS.statementDate);
+    const values = completeDates({ statementDate: onFirstPage(sd) || statementPeriodEnd(firstPage) || anywhere(sd, FIELDS.statementDate) }, refDay);
+    const due = found(FIELDS.due);
+    values.due = onFirstPage(due) || dueNear(firstPage, values.statementDate) || anywhere(due, FIELDS.due);
+    values.total = anywhere(found(FIELDS.total), FIELDS.total);
+    values.limit = anywhere(found(FIELDS.limit), FIELDS.limit);
+    // No readable "Credit limit" label: the available limit plus what's due is the limit at statement time.
+    if (values.limit === null && values.total !== null) {
+      const available = anywhere(found(FIELDS.available), FIELDS.available);
+      if (available !== null) values.limit = Math.round((available + values.total) / 1000) * 1000;
     }
-    return values;
+    values.last4 = lastDigits(text) || lastDigits(unspaced);
+    return completeDates(values, refDay);
+  }
+
+  // No readable due-date label: the first date on the first page that falls 10–40 days after the statement date.
+  function dueNear(firstPage, statementDate) {
+    if (!statementDate) return null;
+    for (const t of tokens(firstPage, "date")) {
+      if (partial(t.value)) continue;
+      const d = diffDays(t.value, statementDate);
+      if (d >= 10 && d <= 40) return t.value;
+    }
+    return null;
   }
 
   // Picks sensible dates and builds the stored statement record.
@@ -573,8 +669,8 @@
       statementDate,
       dueDate,
       total: values.total,
-      min: values.min,
       limit: values.limit >= 5000 ? values.limit : null,
+      last4: values.last4 || "",
       dueFound,
       source,
       day: emailDay,
@@ -588,7 +684,7 @@
 
   /*
    * auto: { txns, statements, scannedFrom } → { bills: { cardId: [bill] }, unbilled: { cardId: info } }
-   * bill: { statementDate, dueDate, amount, remaining, paid, source: pdf | email | txns, updatedAt, count?, min?, rolled? }
+   * bill: { statementDate, dueDate, amount, remaining, paid, source: pdf | email | txns, updatedAt, count?, rolled? }
    * unbilled: { amount, credit, count, since, hasData }; credit = refunds since the last statement beyond new spends.
    * A bill's updatedAt is when the newest email behind it was sent, so it's the same on every device and when
    * emails are read again; it only moves when a newer email changes the bill (a later Paid toggle keeps priority).
@@ -648,7 +744,7 @@
         const prevEnd = i > 0 ? ends[i - 1].date : null;
         if (end.real) {
           const s = end.real;
-          list.push({ statementDate: s.statementDate, dueDate: s.dueDate, amount: s.total, min: s.min, source: s.source, at: sentAt(s), end });
+          list.push({ statementDate: s.statementDate, dueDate: s.dueDate, amount: s.total, source: s.source, at: sentAt(s), end });
         } else if (prevEnd && prevEnd >= scannedFrom) {
           const { amount, count, at } = sum(prevEnd, end.date);
           if (amount > 0) {
@@ -691,7 +787,6 @@
           updatedAt: at,
         };
         if (bill.count !== undefined) result.count = bill.count;
-        if (bill.min !== null && bill.min !== undefined) result.min = bill.min;
         if (rolled) result.rolled = true;
         return result;
       });
@@ -774,7 +869,8 @@
     });
   }
 
-  // What to do once Google hands over a token: "connect" (just remember the account) or "refresh" (read emails).
+  // What to do once Google hands over a token: "connect" (remember the account), "refresh" (read emails), or
+  // { run, fail } from withToken().
   let pending = null;
 
   function initClient() {
@@ -784,15 +880,23 @@
       callback: async (resp) => {
         const next = pending;
         pending = null;
+        const fail = (text) => {
+          if (next && next.fail) next.fail(new Error(text));
+          else status("error", text);
+        };
         if (!resp || resp.error || !resp.access_token) {
-          status("error", "Google sign-in cancelled");
+          fail("Google sign-in cancelled");
           return;
         }
         if (!google.accounts.oauth2.hasGrantedAllScopes(resp, GMAIL_SCOPE, DRIVE_SCOPE)) {
-          status("error", "Tick both permissions on Google's screen (read email, and the app's own Drive data)");
+          fail("Tick both permissions on Google's screen (read email, and the app's own Drive data)");
           return;
         }
         token = { value: resp.access_token, expiresAt: Date.now() + (Number(resp.expires_in) || 3600) * 1000 };
+        if (next && next.run) {
+          next.run();
+          return;
+        }
         if (next === "refresh") {
           run();
           return;
@@ -809,8 +913,10 @@
         }
       },
       error_callback: () => {
+        const next = pending;
         pending = null;
-        status("error", "Google sign-in cancelled");
+        if (next && next.fail) next.fail(new Error("Google sign-in cancelled"));
+        else status("error", "Google sign-in cancelled");
       },
     });
   }
@@ -934,7 +1040,7 @@
       }
       try {
         const lines = await pdfLines(opened.doc, 3);
-        const values = extractValues(lines, lines.map((l) => l.text).join("\n"), false);
+        const values = extractValues(lines, lines.map((l) => l.text).join("\n"), false, m.day);
         if (values.total !== null) {
           if (opened.password) rememberPassword(card.id, opened.password);
           return { statement: statementRecord(values, card, m.day, "pdf", m.at) };
@@ -943,7 +1049,7 @@
         opened.task.destroy();
       }
     }
-    const values = extractValues(null, flat(m.text), true);
+    const values = extractValues(null, flat(m.text), true, m.day);
     if (values.total !== null) return { statement: statementRecord(values, card, m.day, "email", m.at) };
     if (locked) return { locked: { card: card.id, subject: m.subject, day: m.day, hint } };
     return {};
@@ -1096,17 +1202,14 @@
   /* ---------- Finding cards (setup) ---------- */
 
   /*
-   * Lists the credit cards seen in the last 3 months: [{ bank, digits, name, count, statements }]. Reads only each email's
-   * sender, subject and Gmail's short snippet. Card emails are grouped by bank + last 4 digits; statements (which
-   * rarely show digits) are added to the bank's card when it has exactly one. `name` is a known card name
-   * (cards.js presets) seen in those emails.
+   * Which of the cards in cards.js have emails in the last 3 months: [{ id, count, statements }]. Reads only each
+   * email's sender, subject and Gmail's short snippet.
    */
   async function detect(progress) {
-    const banks = window.BANKS || [];
-    const presets = window.CARD_PRESETS || [];
+    const known = window.CARDS || [];
     const now = new Date();
     const from = isoDay(new Date(now.getFullYear(), now.getMonth() - LOOKBACK_MONTHS, now.getDate()));
-    const ids = await listIds(searchQuery(from, banks));
+    const ids = await listIds(searchQuery(from, known));
     const found = new Map();
     let done = 0;
     await pool(ids, 6, async (id) => {
@@ -1117,43 +1220,16 @@
         if (h.name.toLowerCase() === "authentication-results") auth.push(h.value);
         else headers[h.name.toLowerCase()] = h.value;
       }
-      const subject = headers.subject || "";
-      const sender = headers.from || "";
-      const snippet = htmlToText(msg.snippet || "");
       if (progress) progress(++done, ids.length);
-      const bank = fromBank(sender, auth, banks)[0];
-      const c = bank && classify(subject, snippet);
+      const card = fromBank(headers.from || "", auth, known)[0];
+      const c = card && classify(headers.subject || "", htmlToText(msg.snippet || ""));
       if (!c) return;
-      const text = subject + " " + snippet;
-      const digits = c.kind === "statement" ? "" : lastDigits(text);
-      const key = bank.id + "|" + digits;
-      const entry = found.get(key) || { bank: bank.id, digits, count: 0, statements: 0, names: new Map() };
+      const entry = found.get(card.id) || { id: card.id, count: 0, statements: 0 };
       entry.count++;
       if (c.kind === "statement") entry.statements++;
-      for (const p of presets) {
-        if (p.bank === bank.id && new RegExp("\\b" + p.name.replace(/\s+/g, "\\s*") + "\\b", "i").test(text)) {
-          entry.names.set(p.name, (entry.names.get(p.name) || 0) + 1);
-        }
-      }
-      found.set(key, entry);
+      found.set(card.id, entry);
     });
-    const all = [...found.values()];
-    const out = [];
-    for (const e of all) {
-      if (!e.digits) {
-        const siblings = all.filter((o) => o.bank === e.bank && o.digits);
-        if (siblings.length === 1) {
-          siblings[0].count += e.count;
-          siblings[0].statements += e.statements;
-          for (const [n, k] of e.names) siblings[0].names.set(n, (siblings[0].names.get(n) || 0) + k);
-        }
-        if (siblings.length) continue;
-      }
-      out.push(e);
-    }
-    return out
-      .map((e) => ({ bank: e.bank, digits: e.digits, count: e.count, statements: e.statements, name: [...e.names].sort((a, b) => b[1] - a[1]).map(([n]) => n)[0] || "" }))
-      .sort((a, b) => b.count - a.count);
+    return [...found.values()].sort((a, b) => b.count - a.count);
   }
 
   /* ---------- Public API ---------- */
@@ -1174,30 +1250,14 @@
     tokenClient.requestAccessToken({ prompt: "select_account consent" });
   }
 
-  // Returning user: Google confirms the remembered account (no account chooser or consent screen).
-  function signIn(hint) {
+  // Reads emails with the connected account; after the ~1 hour sign-in expires, Google re-confirms it first.
+  function refresh() {
     if (busy || !available()) return;
-    hint = hint || account();
-    if (!hint) {
+    if (!account()) {
       connect();
       return;
     }
-    if (!tokenClient) {
-      status("error", "Google sign-in isn't loaded yet — try again in a moment");
-      return;
-    }
-    pending = "connect";
-    status("running", "Waiting for Google sign-in…");
-    tokenClient.requestAccessToken({ prompt: "", hint });
-  }
-
-  // Reads emails with the connected account; after the ~1 hour sign-in expires, Google re-confirms it first.
-  function refresh() {
-    if (busy || !available() || !account()) return;
-    if (tokenValid()) {
-      run();
-      return;
-    }
+    if (tokenValid()) return run();
     if (!tokenClient) {
       status("error", "Google sign-in isn't loaded yet — try again in a moment");
       return;
@@ -1210,6 +1270,16 @@
   function forget() {
     token = null;
     for (const key of [ACCOUNT_KEY, SEEN_KEY, LOCKED_KEY]) localStorage.removeItem(key);
+  }
+
+  // Runs fn with a valid sign-in, asking Google for the remembered account first if needed (call from a click).
+  function withToken(fn) {
+    if (tokenValid()) return Promise.resolve().then(fn);
+    if (!tokenClient || !account()) return Promise.reject(new Error("Not signed in"));
+    return new Promise((resolve, reject) => {
+      pending = { run: () => Promise.resolve().then(fn).then(resolve, reject), fail: reject };
+      tokenClient.requestAccessToken({ prompt: "", hint: account() });
+    });
   }
 
   // Signs out for good: revokes the app's access to the Google account (the next connect asks for consent again)
@@ -1244,8 +1314,9 @@
     available,
     init,
     connect,
-    signIn,
     refresh,
+    withToken,
+    patternNeeds,
     disconnect,
     account,
     ready: () => tokenValid(),
