@@ -1,10 +1,11 @@
 /*
  * Connect + setup screen.
  *
- * With no setup saved, the app is covered by a gate that only offers "Connect Google". After connecting, the setup
- * saved in that account's Drive is restored; if there is none, Gmail is scanned for credit cards and the setup form
- * opens: tick the cards to track (or add others) and fill in what emails can't tell (annual fee, renewal month, ...).
- * Saving stores it (settings.js), reloads the app with just those cards and runs a Refresh. ⚙ reopens the form.
+ * Every visit starts with a gate over the greyed-out app: "Connect Google" the first time, "Continue as …" after
+ * that (the Google sign-in is kept in memory only). After signing in, the setup saved in that account's Drive is
+ * restored; if there is none, Gmail is scanned for credit cards and the setup form opens: tick the cards to track
+ * (or add others) and fill in what emails can't tell (annual fee, renewal month, ...). Saving stores it
+ * (settings.js) and reloads the app with just those cards. ⚙ reopens the form.
  */
 (function () {
   "use strict";
@@ -13,7 +14,6 @@
   const gate = $("gate");
   const form = $("setup-form");
   const list = $("setup-cards");
-  const REFRESH_FLAG = "vkp-cc-tracker:refresh-after-load";
   const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
   let rows = [];
@@ -33,6 +33,7 @@
   function hide() {
     gate.hidden = true;
     document.body.classList.remove("is-gated");
+    $("gate-status").textContent = "";
   }
 
   function loading(text) {
@@ -40,10 +41,7 @@
     show("loading");
   }
 
-  function reloadAndRefresh() {
-    sessionStorage.setItem(REFRESH_FLAG, "1");
-    location.reload();
-  }
+  const reload = () => location.reload();
 
   // Status from gmail.js: errors during connect show on the gate.
   function onStatus(s) {
@@ -56,7 +54,7 @@
     }
   }
 
-  // After Google sign-in: restore the setup from Drive, or start a new one.
+  // After Google sign-in: restore the setup from Drive (or start a new one), then show the app and refresh.
   async function onConnected(email) {
     if (Settings.account() && Settings.account() !== email) Settings.reset(email);
     else Settings.setAccount(email);
@@ -65,10 +63,11 @@
     try {
       await Settings.sync();
       if (Settings.hasCards()) {
-        if (!had || Settings.cardsChangedSinceLoad()) reloadAndRefresh();
-        else if (!form.hidden) {
-          $("setup-account").textContent = "Connected as " + email;
-          $("setup-disconnect").hidden = false;
+        if (!had || Settings.cardsChangedSinceLoad()) reload();
+        else if (!form.hidden && editing) $("setup-account").textContent = "Connected as " + email;
+        else {
+          hide();
+          GmailFetch.refresh();
         }
         return;
       }
@@ -129,7 +128,6 @@
     form.elements.mobile.value = s.profile.mobile || old.mobile || "";
     $("setup-account").textContent = GmailFetch.account() ? "Connected as " + GmailFetch.account() : "Not connected";
     $("setup-cancel").hidden = !edit;
-    $("setup-disconnect").hidden = !GmailFetch.account();
     $("setup-error").textContent = "";
     $("setup-save").disabled = false;
     scanStatus(edit ? "Scan Gmail to look for cards you haven't added." : "");
@@ -404,7 +402,7 @@
     } catch {
       /* kept in this browser; sent to Drive on the next Refresh */
     }
-    reloadAndRefresh();
+    reload();
   }
 
   form.addEventListener("submit", save);
@@ -415,14 +413,32 @@
   });
   $("setup-cancel").addEventListener("click", hide);
   $("setup-switch").addEventListener("click", () => GmailFetch.connect());
-  $("setup-disconnect").addEventListener("click", () => {
-    if (!confirm("Disconnect Google on this device? Your setup stays in your Google Drive.")) return;
-    GmailFetch.disconnect();
-    $("setup-account").textContent = "Not connected";
-    $("setup-disconnect").hidden = true;
-    if (!Settings.hasCards()) show("connect");
+  // Signs out, revokes the app's access to the Google account and removes everything it stored in this browser;
+  // optionally deletes the setup from Drive too.
+  $("setup-disconnect").addEventListener("click", async () => {
+    if (!confirm("Disconnect?\n\nThis signs out, removes this app's access to your Google account and deletes all its data from this browser.")) return;
+    const drive =
+      Settings.hasCards() &&
+      GmailFetch.ready() &&
+      confirm("Also delete your saved setup from Google Drive?\n\nOK deletes it. Cancel keeps it, so connecting again brings your cards back.");
+    $("setup-disconnect").disabled = true;
+    if (drive) {
+      try {
+        await Settings.deleteRemote();
+      } catch {
+        /* still disconnects; the Drive copy stays */
+      }
+    }
+    await GmailFetch.disconnect();
+    reload();
   });
   $("gate-connect").addEventListener("click", () => {
+    $("gate-status").textContent = "";
+    const acct = GmailFetch.account();
+    if (acct && Settings.hasCards()) GmailFetch.signIn(acct);
+    else GmailFetch.connect();
+  });
+  $("gate-other").addEventListener("click", () => {
     $("gate-status").textContent = "";
     GmailFetch.connect();
   });
@@ -430,25 +446,18 @@
     if (ev.key === "Escape" && editing && !gate.hidden) hide();
   });
 
-  // On page load: cover the app until there's a setup; continue a Refresh requested before a reload.
+  // On page load: the app stays covered until you've signed in (the sign-in isn't kept between visits).
   function init() {
-    if (Settings.hasCards()) {
-      if (sessionStorage.getItem(REFRESH_FLAG)) {
-        sessionStorage.removeItem(REFRESH_FLAG);
-        if (GmailFetch.ready()) GmailFetch.refresh();
-      }
-      return;
-    }
     if (!GmailFetch.available()) {
       show("unavailable");
       return;
     }
-    if (GmailFetch.ready() && GmailFetch.account()) {
-      onConnected(GmailFetch.account());
-      return;
-    }
+    const acct = GmailFetch.account();
+    const returning = !!acct && Settings.hasCards();
+    $("gate-connect-text").textContent = returning ? "Continue as " + acct : "Connect Google";
+    $("gate-other").hidden = !returning;
     show("connect");
   }
 
-  window.Setup = { init, open: () => open(true), onConnected, onStatus, reloadAndRefresh };
+  window.Setup = { init, open: () => open(true), onConnected, onStatus, reload };
 })();

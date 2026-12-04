@@ -21,9 +21,10 @@ http://localhost:8080). The first time, the app is greyed out behind one button,
 3. **Save & refresh** — the setup is saved in this browser and in a hidden file in that account's Drive, the app
    shows just the cards you chose, and a Refresh runs.
 
-On another device (or after clearing the browser) just Connect again: the setup comes back from Drive and Refresh
-rebuilds the rest from Gmail. **⚙** on Home reopens the setup to change cards or details, scan again, switch
-account or disconnect.
+The Google sign-in is kept in memory only, so every visit starts greyed out with **Continue as you@gmail.com** — one
+click, a quick Google popup without the consent screen — and then a Refresh. On another device (or after clearing
+the browser) just Connect again: the setup comes back from Drive and Refresh rebuilds the rest from Gmail. **⚙** on
+Home reopens the setup to change cards or details, scan again, switch account or disconnect.
 
 ## Use
 
@@ -54,10 +55,12 @@ Billed = unpaid statement amounts (any month). Unbilled = spending since the las
 re-confirms the same account (a popup may flash). Each Refresh:
 
 1. Brings the setup up to date with Drive (changes made on another device), then reads the last 3 months of
-   emails. Emails already read on this device are skipped.
-2. Matches each email to a card by the bank's sender domains (`BANKS` in `cards.js`, subdomains included), else by
-   a sender address mentioned in a forwarded email, else by the bank's name in the subject; with several cards from
-   one bank, by the last digits.
+   emails from the banks' domains only. Emails already read on this device are skipped.
+2. Uses an email only if it's from a bank's sender domain (`BANKS` in `cards.js`, subdomains included) **and**
+   Gmail's own check confirms it (DKIM or DMARC pass for that domain), so anyone emailing you a fake "payment
+   received" or statement is ignored (Refresh shows how many failed the check). Bank emails auto-forwarded by a Gmail
+   filter keep their signature and still pass; manually forwarded ones don't. With several cards from one bank, the
+   last digits decide.
 3. Sorts them into transaction alerts, refunds/reversals, payment confirmations and statements. OTPs, declined
    transactions, payment reminders, offers and debit card / bank account alerts are ignored.
 4. Statements: opens the attached PDF with the password the email describes (e.g. "first four letters of your name
@@ -83,7 +86,30 @@ re-confirms the same account (a popup may flash). Each Refresh:
 - **Setup** (cards, their details, your name / date of birth / mobile, PDF passwords) and **Paid** toggles — this
   browser and a hidden app-only file in the connected account's Google Drive.
 - **Email results** (transactions, statements) — this browser only; Refresh rebuilds them from Gmail.
-- **Google sign-in** — this browser only.
+- **Google sign-in** — memory only (gone when the page closes).
+
+**Disconnect** (⚙) signs out, revokes the app's access to your Google account and deletes everything it stored in
+this browser; it also offers to delete the setup from Drive. Use it before leaving a shared computer.
+
+## Security
+
+- The app is static code that talks only to Google; nothing is sent anywhere else. Email text and PDF text are
+  only ever shown as plain text, and pdf.js runs with scripting disabled.
+- Browsers keep storage (and Google trusts sign-ins) per site, not per path. Hosted at
+  `vishalkumarprasad.com/cc-tracker/`, any other page on `vishalkumarprasad.com` could in principle read this app's
+  data or ask Google for a Gmail token. Host it on its own subdomain instead (e.g. `cc.vishalkumarprasad.com`: a
+  repo with a `CNAME` file for GitHub Pages, plus a CNAME DNS record in Cloudflare), make that the only
+  **Authorized JavaScript origin** of the OAuth client, and keep `http://localhost:8080` only while developing.
+- Add security headers with a Cloudflare **Response Header Transform Rule** for the app's host:
+  `Content-Security-Policy: default-src 'self'; script-src 'self' https://accounts.google.com/gsi/client;
+  connect-src 'self' https://gmail.googleapis.com https://www.googleapis.com https://accounts.google.com;
+  frame-src https://accounts.google.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'
+  https://accounts.google.com/gsi/style; worker-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`,
+  `Strict-Transport-Security: max-age=31536000` and `Referrer-Policy: no-referrer`; set SSL to **Full (strict)**.
+- Protect the GitHub and Cloudflare accounts with 2FA (ideally a passkey): whoever controls them controls the code
+  that runs with your Gmail access.
+- Connect a Google account that only receives bank emails (e.g. forwarded by Gmail filters), so even a leaked token
+  only exposes those.
 
 ## Google Cloud setup (one time, ~10 min)
 
@@ -98,9 +124,9 @@ re-confirms the same account (a popup may flash). Each Refresh:
 
 ## Banks and known cards (`cards.js`)
 
-- `BANKS` — issuers the app recognises: `name`, `aliases`, `senders` (email domains), `accent` and `dueDays` (usual
-  days from statement to due date, used until a statement shows the real one). Add a bank here if its emails aren't
-  recognised.
+- `BANKS` — issuers the app recognises: `name`, `senders` (email domains), `accent` and `dueDays` (usual days from
+  statement to due date, used until a statement shows the real one). Add a bank (or a domain) here if its emails
+  aren't recognised.
 - `CARD_PRESETS` — known cards with a picture in `images/` (PNG with transparent rounded corners looks best), the
   cardholder text position (`holder: { x | right, y, color }` for `CARD_HOLDER`, "V K P") and default fee, renewal
   month, limit and statement day for setup. Cards without a preset get a plain generated picture.

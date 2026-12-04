@@ -5,8 +5,8 @@
  * BANKS: card issuers the app recognises in Gmail.
  *   id        stable key
  *   name      shown as the card's bank
- *   aliases   other names that appear in subjects / sender names
- *   senders   email domains the bank writes from; subdomains match too (alerts@mail.axisbank.com)
+ *   senders   email domains the bank writes from; subdomains match too (alerts@mail.axisbank.com). Only emails
+ *             that Gmail confirms (DKIM/DMARC) really come from one of these are used.
  *   accent    colour for generated card pictures and highlights
  *   dueDays   usual days from statement to payment due date (used until a statement shows the real one)
  *
@@ -20,23 +20,23 @@
 window.CARD_HOLDER = "V K P";
 
 window.BANKS = [
-  { id: "axis", name: "Axis", aliases: ["Axis Bank"], senders: ["axisbank.com", "axis.bank.in"], accent: "#97144d", dueDays: 18 },
-  { id: "hdfc", name: "HDFC", aliases: ["HDFC Bank"], senders: ["hdfcbank.net", "hdfcbank.com", "hdfc.bank.in"], accent: "#004c8f", dueDays: 20 },
-  { id: "icici", name: "ICICI", aliases: ["ICICI Bank"], senders: ["icicibank.com", "icici.bank.in"], accent: "#1f3fbf", dueDays: 18 },
-  { id: "sbi", name: "SBI Card", aliases: ["SBI"], senders: ["sbicard.com", "sbicard.bank.in"], accent: "#1a4b8c", dueDays: 20 },
-  { id: "hsbc", name: "HSBC", aliases: [], senders: ["hsbc.co.in", "hsbc.bank.in"], accent: "#a7adb7", dueDays: 20 },
-  { id: "kotak", name: "Kotak", aliases: ["Kotak Mahindra"], senders: ["kotak.com", "kotak.bank.in"], accent: "#ed1c24", dueDays: 20 },
-  { id: "amex", name: "Amex", aliases: ["American Express"], senders: ["americanexpress.com", "aexp.com"], accent: "#016fd0", dueDays: 20 },
-  { id: "sc", name: "Standard Chartered", aliases: ["StanChart", "SC Bank"], senders: ["sc.com"], accent: "#0473ea", dueDays: 20 },
-  { id: "indusind", name: "IndusInd", aliases: ["IndusInd Bank"], senders: ["indusind.com", "indusind.bank.in"], accent: "#8b1d41", dueDays: 20 },
-  { id: "yes", name: "YES Bank", aliases: ["YES"], senders: ["yesbank.in", "yes.bank.in"], accent: "#0b4ea2", dueDays: 20 },
-  { id: "idfc", name: "IDFC FIRST", aliases: ["IDFC FIRST Bank", "IDFC"], senders: ["idfcfirstbank.com", "idfcfirst.bank.in"], accent: "#9c1d27", dueDays: 20 },
-  { id: "au", name: "AU", aliases: ["AU Small Finance Bank", "AU Bank"], senders: ["aubank.in", "au.bank.in"], accent: "#6d2077", dueDays: 20 },
-  { id: "rbl", name: "RBL", aliases: ["RBL Bank"], senders: ["rblbank.com", "rbl.bank.in"], accent: "#21409a", dueDays: 20 },
-  { id: "bob", name: "BOBCARD", aliases: ["Bank of Baroda", "BOB"], senders: ["bobcard.co.in", "bobfinancial.com"], accent: "#f15a22", dueDays: 20 },
-  { id: "federal", name: "Federal", aliases: ["Federal Bank"], senders: ["federalbank.co.in", "federal.bank.in"], accent: "#1c3f94", dueDays: 20 },
-  { id: "onecard", name: "OneCard", aliases: [], senders: ["getonecard.app"], accent: "#2b2b2b", dueDays: 18 },
-  { id: "slice", name: "Slice", aliases: [], senders: ["sliceit.com", "slice.bank.in"], accent: "#ff1493", dueDays: 15 },
+  { id: "axis", name: "Axis", senders: ["axisbank.com", "axis.bank.in"], accent: "#97144d", dueDays: 18 },
+  { id: "hdfc", name: "HDFC", senders: ["hdfcbank.net", "hdfcbank.com", "hdfc.bank.in"], accent: "#004c8f", dueDays: 20 },
+  { id: "icici", name: "ICICI", senders: ["icicibank.com", "icici.bank.in"], accent: "#1f3fbf", dueDays: 18 },
+  { id: "sbi", name: "SBI Card", senders: ["sbicard.com", "sbicard.bank.in"], accent: "#1a4b8c", dueDays: 20 },
+  { id: "hsbc", name: "HSBC", senders: ["hsbc.co.in", "hsbc.bank.in"], accent: "#a7adb7", dueDays: 20 },
+  { id: "kotak", name: "Kotak", senders: ["kotak.com", "kotak.bank.in"], accent: "#ed1c24", dueDays: 20 },
+  { id: "amex", name: "Amex", senders: ["americanexpress.com", "aexp.com"], accent: "#016fd0", dueDays: 20 },
+  { id: "sc", name: "Standard Chartered", senders: ["sc.com"], accent: "#0473ea", dueDays: 20 },
+  { id: "indusind", name: "IndusInd", senders: ["indusind.com", "indusind.bank.in"], accent: "#8b1d41", dueDays: 20 },
+  { id: "yes", name: "YES Bank", senders: ["yesbank.in", "yes.bank.in"], accent: "#0b4ea2", dueDays: 20 },
+  { id: "idfc", name: "IDFC FIRST", senders: ["idfcfirstbank.com", "idfcfirst.bank.in"], accent: "#9c1d27", dueDays: 20 },
+  { id: "au", name: "AU", senders: ["aubank.in", "au.bank.in"], accent: "#6d2077", dueDays: 20 },
+  { id: "rbl", name: "RBL", senders: ["rblbank.com", "rbl.bank.in"], accent: "#21409a", dueDays: 20 },
+  { id: "bob", name: "BOBCARD", senders: ["bobcard.co.in", "bobfinancial.com"], accent: "#f15a22", dueDays: 20 },
+  { id: "federal", name: "Federal", senders: ["federalbank.co.in", "federal.bank.in"], accent: "#1c3f94", dueDays: 20 },
+  { id: "onecard", name: "OneCard", senders: ["getonecard.app"], accent: "#2b2b2b", dueDays: 18 },
+  { id: "slice", name: "Slice", senders: ["sliceit.com", "slice.bank.in"], accent: "#ff1493", dueDays: 15 },
 ];
 
 window.CARD_PRESETS = [

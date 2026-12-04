@@ -99,14 +99,13 @@
 
   // A saved card plus everything the app needs to show and match it (bank, picture, sender domains, ...).
   function resolve(c) {
-    const bank = bankById(c.bank) || { id: "other", name: c.bankName || "Card", aliases: [], senders: [], accent: "#5b6b7d", dueDays: 18 };
+    const bank = bankById(c.bank) || { id: "other", name: c.bankName || "Card", senders: [], accent: "#5b6b7d", dueDays: 18 };
     const preset = presetFor(bank.id, c.name);
     const accent = (preset && preset.accent) || bank.accent || "#5b6b7d";
     return {
       id: c.id,
       bankId: bank.id,
       bank: bank.name,
-      aliases: bank.aliases || [],
       senders: bank.senders || [],
       name: c.name || bank.name,
       image: preset ? preset.image : cardImage(bank.name, c.name || "", accent, c.digits),
@@ -287,6 +286,14 @@
     return { cardsChanged: JSON.stringify(settings.cards) !== before };
   }
 
+  // Deletes the setup file from Drive (Disconnect → "also delete from Drive").
+  async function deleteRemote() {
+    await withFile(async (id) => {
+      if (id) await api(DRIVE + "/files/" + id, { method: "DELETE" });
+    });
+    fileId = null;
+  }
+
   function schedulePush() {
     if (!window.GmailFetch || !GmailFetch.ready()) return;
     clearTimeout(timer);
@@ -315,5 +322,6 @@
     setAccount,
     sync,
     push,
+    deleteRemote,
   };
 })();

@@ -848,7 +848,7 @@
   if (window.GmailFetch && GmailFetch.available()) {
     refreshWrap.hidden = false;
     refreshBtn.addEventListener("click", () => GmailFetch.refresh());
-    connectBtn.addEventListener("click", () => GmailFetch.connect());
+    connectBtn.addEventListener("click", () => GmailFetch.signIn());
     settingsBtn.addEventListener("click", () => Setup.open());
     GmailFetch.init({
       cards: () => cards.map(factsOf),
@@ -860,7 +860,7 @@
         try {
           await Settings.sync();
           if (Settings.cardsChangedSinceLoad()) {
-            Setup.reloadAndRefresh();
+            Setup.reload();
             return false;
           }
         } catch {

@@ -22,7 +22,8 @@
   const SCOPE = GMAIL_SCOPE + " " + DRIVE_SCOPE;
   const API = "https://gmail.googleapis.com/gmail/v1/users/me";
   const GIS_SRC = "https://accounts.google.com/gsi/client";
-  const TOKEN_KEY = "vkp-cc-tracker:gmail-token";
+  // Older versions kept the token in localStorage; it now lives in memory only (removed on load).
+  localStorage.removeItem("vkp-cc-tracker:gmail-token");
   const ACCOUNT_KEY = "vkp-cc-tracker:gmail-account";
   const SEEN_KEY = "vkp-cc-tracker:gmail-seen";
   const LOCKED_KEY = "vkp-cc-tracker:gmail-locked";
@@ -147,29 +148,32 @@
     return { kind: hits[0][0], amount, last4: lastDigits(head) };
   }
 
+  const domainOf = (from) => (((/<([^>]+)>/.exec(from) || [])[1] || from || "").trim().toLowerCase().split("@")[1] || "");
+  const inDomains = (domain, list) => !!domain && list.some((s) => domain === s || domain.endsWith("." + s));
+
   /*
-   * Items (banks, or cards with their bank's senders/name/aliases) an email could be from: the sender's domain,
-   * else a sender domain mentioned in the text (forwarded mail), else the bank's name in the subject/sender.
+   * Gmail's own check (its Authentication-Results header) says the email really comes from one of these domains:
+   * DKIM passed for it, or DMARC passed with it as the From domain. A From address alone can be faked by anyone.
+   * Bank emails auto-forwarded by a Gmail filter keep their DKIM signature, so they still pass.
    */
-  function matchSender(from, subject, text, items) {
-    const addr = ((/<([^>]+)>/.exec(from) || [])[1] || from || "").trim().toLowerCase();
-    const domain = addr.split("@")[1] || "";
-    const lower = text.toLowerCase();
-    const bySender = (c) => (c.senders || []).some((s) => domain === s || domain.endsWith("." + s));
-    const byMention = (c) => (c.senders || []).some((s) => lower.includes("@" + s));
-    const names = (c) => [c.bank || c.name, ...(c.aliases || [])].filter(Boolean);
-    const pattern = (n) => new RegExp("\\b" + n.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s*") + "\\b", "i");
-    const byName = (c) => names(c).some((n) => pattern(n).test(subject + " " + from));
-    for (const test of [bySender, byMention, byName]) {
-      const list = items.filter(test);
-      if (list.length) return list;
+  function verifiedFrom(auth, domains) {
+    for (const line of auth || []) {
+      if (!/^\s*mx\.google\.com\b/i.test(line)) continue;
+      for (const m of line.matchAll(/\bdkim=pass\b[^;]*?\bheader\.(?:i=@?|d=)([a-z0-9.-]+)/gi)) if (inDomains(m[1].toLowerCase(), domains)) return true;
+      for (const m of line.matchAll(/\bdmarc=pass\b[^;]*?\bheader\.from=([a-z0-9.-]+)/gi)) if (inDomains(m[1].toLowerCase(), domains)) return true;
     }
-    return [];
+    return false;
   }
 
-  // Which tracked card an email is about. With several cards from one bank, the last digits in the email decide.
-  function cardFor(from, subject, text, cards, unlock) {
-    const list = matchSender(from, subject, text, cards);
+  // Banks (or cards, which carry their bank's senders) a verified email comes from; [] if the sender doesn't check out.
+  function fromBank(from, auth, items) {
+    const domain = domainOf(from);
+    return items.filter((c) => inDomains(domain, c.senders || []) && verifiedFrom(auth, c.senders || []));
+  }
+
+  // Which tracked card a verified bank email is about. With several cards from one bank, the last digits decide.
+  function cardFor(from, auth, text, cards, unlock) {
+    const list = fromBank(from, auth, cards);
     const digits = lastDigits(text);
     if (digits) {
       const known = list.filter((c) => ((unlock.cards || {})[c.id] || {}).digits);
@@ -724,7 +728,9 @@
 
   let hooks = null;
   let tokenClient = null;
-  let token = readJson(TOKEN_KEY, null);
+  // The Google access token is kept in memory only, so it's gone when the page closes and nothing on this site
+  // can read it from storage; opening the app asks Google again (one click, no consent screen).
+  let token = null;
   let busy = false;
 
   function available() {
@@ -787,7 +793,6 @@
           return;
         }
         token = { value: resp.access_token, expiresAt: Date.now() + (Number(resp.expires_in) || 3600) * 1000 };
-        localStorage.setItem(TOKEN_KEY, JSON.stringify(token));
         if (next === "refresh") {
           run();
           return;
@@ -820,7 +825,6 @@
     const res = await fetch(url, Object.assign({}, opts, { headers: Object.assign({}, opts && opts.headers, { Authorization: "Bearer " + token.value }) }));
     if (res.status === 401) {
       token = null;
-      localStorage.removeItem(TOKEN_KEY);
       throw new AuthError("Google sign-in expired");
     }
     if (res.status === 403) {
@@ -873,7 +877,12 @@
   // Flattens a Gmail message into { id, from, subject, text, day, pdfs: [{ name, attachmentId, data }] }.
   function readMessage(msg) {
     const headers = {};
-    for (const h of (msg.payload && msg.payload.headers) || []) headers[h.name.toLowerCase()] = h.value;
+    const auth = [];
+    for (const h of (msg.payload && msg.payload.headers) || []) {
+      const name = h.name.toLowerCase();
+      if (name === "authentication-results") auth.push(h.value);
+      else if (!(name in headers)) headers[name] = h.value;
+    }
     let plain = "";
     let html = "";
     const pdfs = [];
@@ -894,6 +903,7 @@
     return {
       id: msg.id,
       from: headers.from || "",
+      auth,
       subject: headers.subject || "",
       text,
       at: Number(msg.internalDate) || Date.now(),
@@ -942,8 +952,12 @@
   async function processMessage(m, cards, unlock) {
     const c = classify(m.subject, m.text);
     if (!c) return {};
-    const card = cardFor(m.from, m.subject, m.text, cards, unlock);
-    if (!card) return {};
+    const card = cardFor(m.from, m.auth, m.text, cards, unlock);
+    if (!card) {
+      // From a bank's domain but Gmail couldn't confirm it: possibly spoofed, so it's left out (and counted).
+      const domain = domainOf(m.from);
+      return cards.some((k) => inDomains(domain, k.senders || [])) && !fromBank(m.from, m.auth, cards).length ? { unverified: true } : {};
+    }
     if (c.kind === "statement") return readStatement(m, card, unlock);
     return { txn: { card: card.id, day: m.day, amount: c.amount, kind: c.kind, at: m.at, v: PARSER_VERSION, parsedAt: Date.now() } };
   }
@@ -969,6 +983,12 @@
     return iso.replace(/-/g, "/");
   }
 
+  // Only emails from the banks' domains are listed (and read) at all.
+  function searchQuery(fromDay, items) {
+    const domains = [...new Set(items.flatMap((c) => c.senders || []))];
+    return "after:" + gmailDate(addDays(fromDay, -1)) + (domains.length ? " from:(" + domains.join(" OR ") + ")" : "");
+  }
+
   async function run() {
     if (busy) return;
     busy = true;
@@ -990,7 +1010,7 @@
       const now = new Date();
       const today = isoDay(now);
       const from = isoDay(new Date(now.getFullYear(), now.getMonth() - LOOKBACK_MONTHS, now.getDate()));
-      const ids = await listIds("after:" + gmailDate(addDays(from, -1)));
+      const ids = await listIds(searchQuery(from, cards));
 
       // Emails already read are skipped, unless the parser, account, card senders or card digits changed.
       const fingerprint = JSON.stringify([
@@ -1012,6 +1032,7 @@
       let done = 0;
       let added = 0;
       let failed = 0;
+      let unverified = 0;
       await pool(todo, 4, async (id) => {
         let res = {};
         try {
@@ -1036,6 +1057,7 @@
           auto.statements[id] = res.statement;
           added++;
         }
+        if (res.unverified) unverified++;
         if (res.locked) locked.push(res.locked);
         else if (!res.failed) seen.add(id);
         status("running", "Reading emails " + ++done + "/" + todo.length + "…");
@@ -1061,7 +1083,8 @@
       const parts = [added ? added + " new" : "nothing new"];
       if (locked.length) parts.push(locked.length + " locked PDF" + (locked.length === 1 ? "" : "s"));
       if (failed) parts.push(failed + " couldn't be read");
-      status(locked.length || failed ? "warn" : "done", parts.join(" · "));
+      if (unverified) parts.push(unverified + " failed the sender check");
+      status(locked.length || failed || unverified ? "warn" : "done", parts.join(" · "));
     } catch (err) {
       if (err instanceof AuthError) status("error", "Gmail sign-in expired — press Refresh again");
       else status("error", navigator.onLine === false ? "Offline" : err.message || "Refresh failed");
@@ -1083,18 +1106,22 @@
     const presets = window.CARD_PRESETS || [];
     const now = new Date();
     const from = isoDay(new Date(now.getFullYear(), now.getMonth() - LOOKBACK_MONTHS, now.getDate()));
-    const ids = await listIds("after:" + gmailDate(addDays(from, -1)));
+    const ids = await listIds(searchQuery(from, banks));
     const found = new Map();
     let done = 0;
     await pool(ids, 6, async (id) => {
-      const msg = await gmail("/messages/" + id + "?format=metadata&metadataHeaders=From&metadataHeaders=Subject");
+      const msg = await gmail("/messages/" + id + "?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Authentication-Results");
       const headers = {};
-      for (const h of (msg.payload && msg.payload.headers) || []) headers[h.name.toLowerCase()] = h.value;
+      const auth = [];
+      for (const h of (msg.payload && msg.payload.headers) || []) {
+        if (h.name.toLowerCase() === "authentication-results") auth.push(h.value);
+        else headers[h.name.toLowerCase()] = h.value;
+      }
       const subject = headers.subject || "";
       const sender = headers.from || "";
       const snippet = htmlToText(msg.snippet || "");
       if (progress) progress(++done, ids.length);
-      const bank = matchSender(sender, subject, snippet, banks)[0];
+      const bank = fromBank(sender, auth, banks)[0];
       const c = bank && classify(subject, snippet);
       if (!c) return;
       const text = subject + " " + snippet;
@@ -1147,6 +1174,23 @@
     tokenClient.requestAccessToken({ prompt: "select_account consent" });
   }
 
+  // Returning user: Google confirms the remembered account (no account chooser or consent screen).
+  function signIn(hint) {
+    if (busy || !available()) return;
+    hint = hint || account();
+    if (!hint) {
+      connect();
+      return;
+    }
+    if (!tokenClient) {
+      status("error", "Google sign-in isn't loaded yet — try again in a moment");
+      return;
+    }
+    pending = "connect";
+    status("running", "Waiting for Google sign-in…");
+    tokenClient.requestAccessToken({ prompt: "", hint });
+  }
+
   // Reads emails with the connected account; after the ~1 hour sign-in expires, Google re-confirms it first.
   function refresh() {
     if (busy || !available() || !account()) return;
@@ -1164,15 +1208,24 @@
   }
 
   function forget() {
-    const t = token && token.value;
     token = null;
-    for (const key of [TOKEN_KEY, ACCOUNT_KEY, SEEN_KEY, LOCKED_KEY]) localStorage.removeItem(key);
-    if (t && window.google && google.accounts && google.accounts.oauth2) google.accounts.oauth2.revoke(t, () => {});
+    for (const key of [ACCOUNT_KEY, SEEN_KEY, LOCKED_KEY]) localStorage.removeItem(key);
   }
 
+  // Signs out for good: revokes the app's access to the Google account (the next connect asks for consent again)
+  // and removes everything this app stored in the browser. Resolves once Google has handled the revoke.
   function disconnect() {
-    forget();
+    const t = token && token.value;
+    token = null;
+    for (const store of [localStorage, sessionStorage]) {
+      for (const key of Object.keys(store)) if (key.startsWith("vkp-cc-tracker:")) store.removeItem(key);
+    }
     status("idle", "");
+    if (!t || !(window.google && google.accounts && google.accounts.oauth2)) return Promise.resolve();
+    return new Promise((resolve) => {
+      google.accounts.oauth2.revoke(t, () => resolve());
+      setTimeout(resolve, 3000);
+    });
   }
 
   async function init(h) {
@@ -1191,6 +1244,7 @@
     available,
     init,
     connect,
+    signIn,
     refresh,
     disconnect,
     account,
@@ -1200,6 +1254,6 @@
     locked: () => readJson(LOCKED_KEY, []),
     compute,
     // Exposed for tests.
-    _test: { classify, cardFor, matchSender, passwordHint, parseHint, passwordCandidates, extractValues, statementRecord, pdfLines, openPdf, readMessage, buildLine },
+    _test: { classify, cardFor, fromBank, verifiedFrom, passwordHint, parseHint, passwordCandidates, extractValues, statementRecord, pdfLines, openPdf, readMessage, buildLine },
   };
 })();

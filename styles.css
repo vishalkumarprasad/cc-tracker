@@ -395,10 +395,15 @@ body.is-gated {
 }
 
 body.is-gated .shell {
-  filter: grayscale(1) blur(3px);
+  filter: grayscale(1);
   opacity: 0.3;
   pointer-events: none;
   user-select: none;
+}
+
+/* Nothing personal shows until you've signed in */
+body.is-gated .stage-area {
+  visibility: hidden;
 }
 
 .gate {
