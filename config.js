@@ -4,5 +4,5 @@
  * A client ID is not a secret; it is safe to commit.
  */
 window.CC_CONFIG = {
-  googleClientId: "125931337543-s7f4o8jp691lntmhlsmj6b7k3lm90t0u.apps.googleusercontent.com",
+  googleClientId: "995369546909-da24lobfphihpbu1ur5v5f8okek32jvn.apps.googleusercontent.com",
 };
