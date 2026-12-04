@@ -1,6 +1,6 @@
 /*
- * Google sign-in for Gmail Refresh (see README.md → "Gmail Refresh").
- * Leave googleClientId empty to keep the tracker 100% local (no network at all).
+ * Google sign-in: read-only Gmail + the app's hidden Drive folder (see README.md → "Google setup").
+ * Without a client ID the app can't connect, so it only shows the connect screen.
  * A client ID is not a secret; it is safe to commit.
  */
 window.CC_CONFIG = {

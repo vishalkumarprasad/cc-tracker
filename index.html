@@ -32,11 +32,11 @@
             </div>
             <div class="refresh" id="refresh-wrap" hidden>
               <span class="refresh-status" id="refresh-status" aria-live="polite"></span>
-              <button class="icon-btn round unlock-btn" id="unlock-open" type="button" aria-label="Gmail and statement passwords" title="Gmail &amp; statement passwords">
-                <i class="ico" data-icon="lock"></i>
+              <button class="icon-btn round unlock-btn" id="settings-open" type="button" aria-label="Setup: cards and details" title="Setup: cards and details">
+                <i class="ico" data-icon="setting"></i>
               </button>
-              <button class="ghost-btn refresh-btn" id="connect-btn" type="button" title="Choose the Gmail account with your bank emails">
-                <i class="ico" data-icon="mail"></i><span>Connect Gmail</span>
+              <button class="ghost-btn refresh-btn" id="connect-btn" type="button" title="Connect the Google account with your bank emails">
+                <i class="ico" data-icon="mail"></i><span>Connect Google</span>
               </button>
               <button class="ghost-btn refresh-btn" id="refresh-btn" type="button" title="Read bank emails from Gmail and update all cards">
                 <i class="ico" data-icon="reload"></i><span>Refresh</span>
@@ -146,6 +146,7 @@
         <div class="fact">
           <dt class="label">Total limit</dt>
           <dd class="fact-value d-limit">—</dd>
+          <dd class="sub d-limit-sub"></dd>
         </div>
         <div class="fact">
           <dt class="label">Total outstanding</dt>
@@ -203,17 +204,6 @@
               <span class="holder" aria-hidden="true" hidden></span>
             </div>
           </div>
-          <div class="actions">
-            <button class="icon-btn edit-btn" type="button" aria-label="Edit amount and due date" title="Edit">
-              <i class="ico" data-icon="edit"></i>
-            </button>
-            <button class="icon-btn cancel-btn" type="button" aria-label="Cancel" title="Cancel">
-              <i class="ico" data-icon="close"></i>
-            </button>
-            <button class="icon-btn save-btn" type="button" aria-label="Save" title="Save">
-              <i class="ico" data-icon="check"></i>
-            </button>
-          </div>
         </div>
         <div class="body">
           <div class="head">
@@ -227,17 +217,10 @@
             <div class="field">
               <span class="field-label">Amount due <span class="src"></span></span>
               <span class="value amount-value"></span>
-              <label class="input-wrap">
-                <span class="prefix">₹</span>
-                <input class="amount" type="number" inputmode="decimal" min="0" step="0.01" placeholder="0" aria-label="Amount due" />
-              </label>
             </div>
             <div class="field">
               <span class="field-label">Due date</span>
               <span class="value due-value"></span>
-              <label class="input-wrap">
-                <input class="due" type="date" aria-label="Due date" />
-              </label>
             </div>
           </div>
           <button class="paid-toggle" type="button" role="switch" aria-checked="false">
@@ -248,53 +231,79 @@
       </article>
     </template>
 
-    <dialog class="dialog" id="unlock-dialog" aria-labelledby="unlock-title">
-      <form class="dialog-body" id="unlock-form" autocomplete="off">
-        <h2 class="dialog-title" id="unlock-title">Gmail &amp; statement passwords</h2>
+    <!-- Connect + setup. Covers the app until a setup exists; ⚙ opens it again to edit. -->
+    <div class="gate" id="gate" hidden>
+      <div class="gate-panel">
+        <section class="gate-step gate-intro" data-step="connect">
+          <h1 class="gate-title">VKP's CC Tracker</h1>
+          <p class="gate-text">
+            Connect the Google account that gets your credit card emails. The app reads them (read-only) to fill in
+            your dues, and keeps your setup in a hidden app-only folder in that account's Drive.
+          </p>
+          <button class="pill-btn is-primary gate-btn" id="gate-connect" type="button">
+            <i class="ico" data-icon="mail"></i> Connect Google
+          </button>
+          <p class="gate-status" id="gate-status" aria-live="polite"></p>
+        </section>
 
-        <div class="dialog-account">
-          <span class="label">Gmail</span>
-          <span class="dialog-email" id="gmail-account">Not connected</span>
-          <button class="pill-btn" id="gmail-switch" type="button">Connect</button>
-          <button class="pill-btn" id="gmail-disconnect" type="button">Disconnect</button>
-        </div>
+        <section class="gate-step gate-intro" data-step="unavailable" hidden>
+          <h1 class="gate-title">VKP's CC Tracker</h1>
+          <p class="gate-text">Open the app from a web address (http:// or https://) to connect Google, e.g. run
+            <code>python3 -m http.server 8080</code> here and open http://localhost:8080.</p>
+        </section>
 
-        <p class="dialog-note">
-          Statement PDFs are opened with the password each bank's email describes, built from these details.
-          Saved only in this browser.
-        </p>
+        <section class="gate-step gate-intro" data-step="loading" hidden>
+          <h1 class="gate-title">VKP's CC Tracker</h1>
+          <p class="gate-text" id="gate-loading" aria-live="polite"></p>
+        </section>
 
-        <div class="dialog-grid">
-          <label class="dfield"><span class="label">Name on card</span><input name="name" type="text" /></label>
-          <label class="dfield"><span class="label">Date of birth</span><input name="dob" type="date" /></label>
-          <label class="dfield"><span class="label">Mobile</span><input name="mobile" type="tel" inputmode="numeric" /></label>
-          <label class="dfield"><span class="label">PAN</span><input name="pan" type="text" maxlength="10" /></label>
-        </div>
-
-        <div class="unlock-cards" id="unlock-cards">
-          <div class="unlock-head" aria-hidden="true">
-            <span class="label">Card</span>
-            <span class="label">Last digits</span>
-            <span class="label">PDF password</span>
+        <form class="gate-step setup" data-step="setup" id="setup-form" autocomplete="off" hidden>
+          <div class="setup-head">
+            <h2 class="dialog-title">Set up your cards</h2>
+            <span class="setup-account" id="setup-account"></span>
+            <button class="pill-btn" id="setup-switch" type="button">Switch account</button>
           </div>
-        </div>
 
-        <div class="unlock-locked" id="unlock-locked" hidden>
-          <span class="label">Couldn't open</span>
-          <ul id="unlock-locked-list"></ul>
-        </div>
+          <div class="setup-scan">
+            <span id="setup-scan-status" aria-live="polite"></span>
+            <button class="pill-btn" id="setup-scan" type="button">Scan Gmail</button>
+          </div>
 
-        <div class="dialog-actions">
-          <button class="pill-btn" id="unlock-cancel" type="button">Cancel</button>
-          <button class="pill-btn is-primary" id="unlock-save" type="submit">Save</button>
-        </div>
-      </form>
-    </dialog>
+          <div class="setup-cards" id="setup-cards"></div>
+          <button class="ghost-btn setup-add" id="setup-add" type="button">+ Add a card</button>
+
+          <fieldset class="setup-profile">
+            <legend class="label">Your details — to open password-protected statements</legend>
+            <div class="dialog-grid three">
+              <label class="dfield"><span class="label">Name on card</span><input name="name" type="text" /></label>
+              <label class="dfield"><span class="label">Date of birth</span><input name="dob" type="date" /></label>
+              <label class="dfield"><span class="label">Mobile</span><input name="mobile" type="tel" inputmode="numeric" /></label>
+            </div>
+          </fieldset>
+
+          <div class="unlock-locked" id="setup-locked" hidden>
+            <span class="label">Statements that couldn't be opened</span>
+            <ul id="setup-locked-list"></ul>
+          </div>
+
+          <p class="dialog-note">Saved in this browser and in a hidden app-only file in your Google Drive, so connecting on
+            another device brings it back.</p>
+          <p class="setup-error" id="setup-error" aria-live="assertive"></p>
+          <div class="dialog-actions">
+            <button class="pill-btn" id="setup-disconnect" type="button">Disconnect</button>
+            <button class="pill-btn" id="setup-cancel" type="button">Cancel</button>
+            <button class="pill-btn is-primary" id="setup-save" type="submit">Save &amp; refresh</button>
+          </div>
+        </form>
+      </div>
+    </div>
 
     <script src="config.js"></script>
     <script src="icons.js"></script>
     <script src="cards.js"></script>
+    <script src="settings.js"></script>
     <script src="gmail.js"></script>
+    <script src="setup.js"></script>
     <script src="app.js"></script>
   </body>
 </html>

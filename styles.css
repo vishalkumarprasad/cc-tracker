@@ -389,54 +389,91 @@ html {
   color: var(--faint);
 }
 
-.dialog {
-  width: min(640px, calc(100vw - 32px));
-  max-height: calc(100vh - 48px);
-  max-height: calc(100dvh - 48px);
-  padding: 0;
+/* Connect gate + setup: covers the (greyed-out) app until a setup exists */
+body.is-gated {
+  overflow: hidden;
+}
+
+body.is-gated .shell {
+  filter: grayscale(1) blur(3px);
+  opacity: 0.3;
+  pointer-events: none;
+  user-select: none;
+}
+
+.gate {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  display: grid;
+  place-items: center;
+  padding: 24px 16px;
+  overflow-y: auto;
+  background: rgba(16, 22, 30, 0.55);
+}
+
+.gate-panel {
+  width: min(560px, 100%);
+  max-height: 100%;
+  overflow-y: auto;
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: rgba(30, 40, 52, 0.97);
-  color: var(--text);
   box-shadow: var(--lift);
 }
 
-.dialog::backdrop {
-  background: rgba(10, 14, 20, 0.6);
-  -webkit-backdrop-filter: var(--blur);
-  backdrop-filter: var(--blur);
+.gate[data-step="setup"] .gate-panel {
+  width: min(860px, 100%);
 }
 
-.dialog-body {
+.gate-step {
   display: flex;
   flex-direction: column;
   gap: 16px;
-  padding: 22px;
+  padding: 26px;
+}
+
+.gate-intro {
+  align-items: center;
+  padding: 44px 32px;
+  text-align: center;
+}
+
+.gate-title {
+  font-family: "Iceland", var(--code);
+  font-weight: 400;
+  font-size: 52px;
+  line-height: 1;
+}
+
+.gate-text {
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--muted);
+}
+
+.gate-text code {
+  color: var(--text-2);
+}
+
+.gate-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+  padding: 10px 20px;
+  font-size: 13.5px;
+}
+
+.gate-status {
+  min-height: 1.4em;
+  font-size: 12px;
+  color: var(--soon);
 }
 
 .dialog-title {
   font-size: 17px;
   font-weight: 600;
-}
-
-.dialog-account {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.dialog-account .pill-btn {
-  flex: 0 0 auto;
-}
-
-.dialog-email {
-  flex: 1;
-  min-width: 0;
-  font-size: 13px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .dialog-note {
@@ -451,6 +488,10 @@ html {
   gap: 12px;
 }
 
+.dialog-grid.three {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
 .dfield {
   display: flex;
   flex-direction: column;
@@ -458,7 +499,8 @@ html {
   min-width: 0;
 }
 
-.dialog input {
+.setup input,
+.setup select {
   width: 100%;
   min-width: 0;
   height: 34px;
@@ -471,30 +513,130 @@ html {
   font-size: 13px;
 }
 
-.dialog input:focus {
+.setup input:focus,
+.setup select:focus {
   outline: 1px solid var(--focus);
   outline-offset: 0;
 }
 
-.unlock-cards {
+.setup-head,
+.setup-scan {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.setup-head .dialog-title {
+  margin-right: auto;
+}
+
+.setup-head .pill-btn,
+.setup-scan .pill-btn {
+  flex: 0 0 auto;
+}
+
+.setup-account,
+.setup-scan span {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.setup-scan span {
+  flex: 1;
+  min-width: 0;
+}
+
+.setup-cards {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-}
-
-.unlock-head,
-.unlock-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1.4fr) minmax(0, 0.7fr) minmax(0, 1.2fr);
   gap: 10px;
-  align-items: center;
 }
 
-.unlock-card {
-  font-size: 13px;
+.setup-card {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+
+.setup-card.is-on {
+  border-color: rgba(234, 236, 238, 0.28);
+}
+
+.setup-pick {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  cursor: pointer;
+}
+
+.setup .setup-pick input {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+  accent-color: var(--ok);
+}
+
+.setup-thumb {
+  width: 54px;
+  height: 34px;
+  object-fit: contain;
+  flex: 0 0 auto;
+}
+
+.setup-title {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-size: 13.5px;
+}
+
+.setup-title strong {
+  font-weight: 600;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.setup-fields {
+  padding: 4px 14px 14px;
+}
+
+.setup-card:not(.is-on) .setup-fields {
+  display: none;
+}
+
+.setup-remove {
+  align-self: end;
+  flex: 0 0 auto;
+  height: 34px;
+}
+
+.setup-add {
+  align-self: flex-start;
+}
+
+.setup-profile {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.setup-profile legend {
+  margin-bottom: 10px;
+  padding: 0;
+}
+
+.setup-error {
+  min-height: 1.2em;
+  font-size: 12px;
+  color: var(--overdue);
+}
+
+.setup-error:empty {
+  display: none;
 }
 
 .unlock-locked {
@@ -1097,46 +1239,6 @@ html {
   animation: blink 1s step-end infinite;
 }
 
-/* Edit controls in the top-right corner of the card image area */
-.actions {
-  position: absolute;
-  top: 10px;
-  right: 10px;
-  z-index: 1;
-  display: flex;
-  gap: 6px;
-}
-
-.actions .icon-btn {
-  width: 28px;
-  height: 28px;
-  background: rgba(23, 32, 42, 0.6);
-  color: var(--text);
-  font-size: 13px;
-}
-
-.actions .edit-btn {
-  background: transparent;
-  color: var(--muted);
-}
-
-.actions .edit-btn:hover {
-  background: transparent;
-  color: #fff;
-}
-
-.actions .save-btn,
-.actions .save-btn:hover {
-  background: var(--text);
-  color: #17202a;
-}
-
-.tile:not(.is-editing) .save-btn,
-.tile:not(.is-editing) .cancel-btn,
-.tile.is-editing .edit-btn {
-  display: none;
-}
-
 .fields {
   display: flex;
   flex-direction: column;
@@ -1153,9 +1255,12 @@ html {
 .field-label {
   font-size: 11px;
   color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-/* Read-only value; swapped for the input while editing. Same height avoids layout shift. */
+/* Amount and due date (read-only, from Gmail) */
 .value {
   display: flex;
   align-items: center;
@@ -1172,71 +1277,10 @@ html {
   font-weight: 400;
 }
 
-.tile.is-editing .value,
-.tile:not(.is-editing) .input-wrap {
-  display: none;
-}
-
 .tile.is-paid .amount-value:not(.is-empty) {
   text-decoration: line-through;
   text-decoration-thickness: 1.5px;
   color: var(--muted);
-}
-
-.input-wrap {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  height: clamp(34px, 4.8vh, 40px);
-  padding: 0 10px;
-  background: var(--panel-2);
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  transition: border-color 0.3s ease, background 0.3s ease;
-}
-
-.input-wrap:focus-within {
-  border-color: rgba(234, 236, 238, 0.5);
-  background: var(--panel-3);
-}
-
-.prefix {
-  color: var(--muted);
-  font-size: 14px;
-}
-
-.input-wrap input {
-  flex: 1;
-  min-width: 0;
-  width: 100%;
-  border: 0;
-  outline: 0;
-  background: transparent;
-  color: var(--text);
-  font: inherit;
-  font-size: 14px;
-  font-weight: 500;
-  color-scheme: dark;
-}
-
-.input-wrap input::placeholder {
-  color: var(--faint);
-}
-
-.input-wrap input[type="number"] {
-  -moz-appearance: textfield;
-  appearance: textfield;
-}
-
-.input-wrap input::-webkit-outer-spin-button,
-.input-wrap input::-webkit-inner-spin-button {
-  -webkit-appearance: none;
-  margin: 0;
-}
-
-.input-wrap input[type="date"]::-webkit-calendar-picker-indicator {
-  opacity: 0.6;
-  cursor: pointer;
 }
 
 /* Paid switch */
@@ -1291,6 +1335,12 @@ html {
 
 .paid-toggle[aria-checked="true"] .paid-text {
   color: var(--paid);
+}
+
+/* No bill this month: nothing to mark as paid */
+.paid-toggle:disabled {
+  opacity: 0.35;
+  cursor: default;
 }
 
 /* ---------- Desktop: each page fits one screen and scrolling snaps page to page ---------- */
@@ -1429,13 +1479,27 @@ html {
     max-width: none;
   }
 
-  .unlock-head,
-  .unlock-row {
-    grid-template-columns: minmax(0, 1fr) 70px minmax(0, 1fr);
+  .gate {
+    padding: 0;
   }
 
-  .dialog-body {
-    padding: 18px;
+  .gate-panel {
+    min-height: 100%;
+    border-radius: 0;
+  }
+
+  .gate-step {
+    padding: calc(var(--safe-t) + 20px) 16px calc(var(--safe-b) + 20px);
+  }
+
+  .dialog-grid.three {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .setup input,
+  .setup select {
+    height: 40px;
+    font-size: 16px; /* stops iOS zooming into the field */
   }
 
   .stats {
@@ -1649,19 +1713,6 @@ html {
     font-size: 16px;
   }
 
-  .input-wrap {
-    height: 44px;
-  }
-
-  .input-wrap input {
-    font-size: 16px; /* stops iOS zooming into the field */
-  }
-
-  .actions .icon-btn {
-    width: 36px;
-    height: 36px;
-    font-size: 15px;
-  }
 
   .paid-toggle {
     font-size: 14px;
@@ -1901,10 +1952,6 @@ html {
     height: clamp(28px, 4.2vh, 36px);
   }
 
-  .input-wrap {
-    height: clamp(36px, 5vh, 44px);
-  }
-
   /* Monthly: one card per screen, filling the space between the title and the dots */
   #view-monthly .grid {
     flex: 1;
@@ -1954,10 +2001,6 @@ html {
     font-size: clamp(14px, 2.2vh, 17px);
     font-weight: 500;
     color: var(--muted);
-  }
-
-  #view-monthly .tile.is-editing .fields {
-    gap: 10px;
   }
 
   #view-monthly .paid-toggle {
@@ -2364,13 +2407,6 @@ html {
 
   #view-monthly .is-portrait .card-img {
     height: var(--card-long);
-  }
-
-  /* Edit / save / cancel sit in the bottom-right corner, level with the paid switch */
-  #view-monthly .actions {
-    top: auto;
-    bottom: calc(clamp(16px, 3vh, 28px) - 5px);
-    right: 14px;
   }
 
   #view-monthly .body {

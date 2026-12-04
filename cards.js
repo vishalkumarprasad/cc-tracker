@@ -1,31 +1,47 @@
 /*
- * Card registry — the ONLY place cards are defined.
- * To add a card: drop its image into ./images and append an entry below.
- * To remove a card: delete its entry (saved data for it is simply ignored).
- * `id` must be unique and stable; it is the key used for saved data.
- * `bank` and `name` are shown as-is everywhere; together they form the full title (e.g. "Axis Atlas").
- * Order here is the order shown on screen.
- * `holder` places the cardholder text on the card image: x/y are the text's top-left corner as a % of the card
- * (use `right` instead of `x` to anchor it from the right edge), `color` is the print colour.
- * Omit `holder` to show no text on that card.
+ * Catalog used by setup — not the list of cards shown. Which cards you track (and their details) is chosen on the
+ * setup screen and saved in your Google account (see settings.js).
  *
- * Card details (leave null to show "—"):
- *   limit         total credit limit in ₹
- *   annualFee     annual fee in ₹ before tax; 0 = lifetime free (LTF)
- *   feeTax        tax on the annual fee in %, e.g. 18 for GST
- *   feeMonth      renewal month 1 (Jan) – 12 (Dec); rolls to next year once that month passes; null for LTF
- *   statementDay  day of the month the statement is generated (1–31)
- *   dueDays       days from statement to payment due date; used when a due date can't be read from the statement
+ * BANKS: card issuers the app recognises in Gmail.
+ *   id        stable key
+ *   name      shown as the card's bank
+ *   aliases   other names that appear in subjects / sender names
+ *   senders   email domains the bank writes from; subdomains match too (alerts@mail.axisbank.com)
+ *   accent    colour for generated card pictures and highlights
+ *   dueDays   usual days from statement to payment due date (used until a statement shows the real one)
  *
- * Gmail auto-fill (Refresh on Home):
- *   senders       email domains this bank writes from; subdomains match too (alerts@mail.axisbank.com)
+ * CARD_PRESETS: known cards with a picture and defaults. A card set up with the same bank and name uses them.
+ *   image     picture in ./images (PNG with transparent rounded corners looks best)
+ *   holder    where the cardholder text (CARD_HOLDER) is printed on the picture: x/y are the text's top-left
+ *             corner as a % of the card (use `right` instead of `x` to anchor it from the right edge), color
+ *   limit, annualFee (₹ before tax; 0 = lifetime free), feeTax (%), feeMonth (renewal month 1–12),
+ *   statementDay (1–31): defaults for setup; limit and statement day are replaced by what statements show.
  */
 window.CARD_HOLDER = "V K P";
 
-window.CARDS = [
+window.BANKS = [
+  { id: "axis", name: "Axis", aliases: ["Axis Bank"], senders: ["axisbank.com", "axis.bank.in"], accent: "#97144d", dueDays: 18 },
+  { id: "hdfc", name: "HDFC", aliases: ["HDFC Bank"], senders: ["hdfcbank.net", "hdfcbank.com", "hdfc.bank.in"], accent: "#004c8f", dueDays: 20 },
+  { id: "icici", name: "ICICI", aliases: ["ICICI Bank"], senders: ["icicibank.com", "icici.bank.in"], accent: "#1f3fbf", dueDays: 18 },
+  { id: "sbi", name: "SBI Card", aliases: ["SBI"], senders: ["sbicard.com", "sbicard.bank.in"], accent: "#1a4b8c", dueDays: 20 },
+  { id: "hsbc", name: "HSBC", aliases: [], senders: ["hsbc.co.in", "hsbc.bank.in"], accent: "#a7adb7", dueDays: 20 },
+  { id: "kotak", name: "Kotak", aliases: ["Kotak Mahindra"], senders: ["kotak.com", "kotak.bank.in"], accent: "#ed1c24", dueDays: 20 },
+  { id: "amex", name: "Amex", aliases: ["American Express"], senders: ["americanexpress.com", "aexp.com"], accent: "#016fd0", dueDays: 20 },
+  { id: "sc", name: "Standard Chartered", aliases: ["StanChart", "SC Bank"], senders: ["sc.com"], accent: "#0473ea", dueDays: 20 },
+  { id: "indusind", name: "IndusInd", aliases: ["IndusInd Bank"], senders: ["indusind.com", "indusind.bank.in"], accent: "#8b1d41", dueDays: 20 },
+  { id: "yes", name: "YES Bank", aliases: ["YES"], senders: ["yesbank.in", "yes.bank.in"], accent: "#0b4ea2", dueDays: 20 },
+  { id: "idfc", name: "IDFC FIRST", aliases: ["IDFC FIRST Bank", "IDFC"], senders: ["idfcfirstbank.com", "idfcfirst.bank.in"], accent: "#9c1d27", dueDays: 20 },
+  { id: "au", name: "AU", aliases: ["AU Small Finance Bank", "AU Bank"], senders: ["aubank.in", "au.bank.in"], accent: "#6d2077", dueDays: 20 },
+  { id: "rbl", name: "RBL", aliases: ["RBL Bank"], senders: ["rblbank.com", "rbl.bank.in"], accent: "#21409a", dueDays: 20 },
+  { id: "bob", name: "BOBCARD", aliases: ["Bank of Baroda", "BOB"], senders: ["bobcard.co.in", "bobfinancial.com"], accent: "#f15a22", dueDays: 20 },
+  { id: "federal", name: "Federal", aliases: ["Federal Bank"], senders: ["federalbank.co.in", "federal.bank.in"], accent: "#1c3f94", dueDays: 20 },
+  { id: "onecard", name: "OneCard", aliases: [], senders: ["getonecard.app"], accent: "#2b2b2b", dueDays: 18 },
+  { id: "slice", name: "Slice", aliases: [], senders: ["sliceit.com", "slice.bank.in"], accent: "#ff1493", dueDays: 15 },
+];
+
+window.CARD_PRESETS = [
   {
-    id: "axis-atlas",
-    bank: "Axis",
+    bank: "axis",
     name: "Atlas",
     image: "images/axis-atlas.png",
     accent: "#97144d",
@@ -35,12 +51,9 @@ window.CARDS = [
     feeTax: 18,
     feeMonth: 2,
     statementDay: 15,
-    dueDays: 18,
-    senders: ["axisbank.com", "axis.bank.in"],
   },
   {
-    id: "hsbc-travelone",
-    bank: "HSBC",
+    bank: "hsbc",
     name: "TravelOne",
     image: "images/hsbc-travelone.png",
     accent: "#a7adb7",
@@ -50,12 +63,9 @@ window.CARDS = [
     feeTax: 18,
     feeMonth: 10,
     statementDay: 26,
-    dueDays: 20,
-    senders: ["hsbc.co.in", "hsbc.bank.in"],
   },
   {
-    id: "slice",
-    bank: "Slice",
+    bank: "slice",
     name: "Super",
     image: "images/slice.png",
     accent: "#ff1493",
@@ -65,12 +75,9 @@ window.CARDS = [
     feeTax: 0,
     feeMonth: null,
     statementDay: 14,
-    dueDays: 15,
-    senders: ["sliceit.com", "slice.bank.in"],
   },
   {
-    id: "icici-sapphiro",
-    bank: "ICICI",
+    bank: "icici",
     name: "Sapphiro",
     image: "images/icici-sapphiro.png",
     accent: "#1f3fbf",
@@ -80,12 +87,9 @@ window.CARDS = [
     feeTax: 0,
     feeMonth: null,
     statementDay: 14,
-    dueDays: 18,
-    senders: ["icicibank.com", "icici.bank.in"],
   },
   {
-    id: "hdfc-marriott-bonvoy",
-    bank: "HDFC",
+    bank: "hdfc",
     name: "Marriott Bonvoy",
     image: "images/hdfc-marriott-bonvoy.png",
     accent: "#b08d57",
@@ -95,7 +99,5 @@ window.CARDS = [
     feeTax: 18,
     feeMonth: 2,
     statementDay: 14,
-    dueDays: 20,
-    senders: ["hdfcbank.net", "hdfcbank.com", "hdfc.bank.in"],
   },
 ];

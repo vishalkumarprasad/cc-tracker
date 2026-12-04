@@ -4,7 +4,8 @@
   const STORAGE_KEY = "vkp-cc-tracker:v2";
   const LEGACY_KEY = "vkp-cc-tracker:v1";
   const DAY_MS = 86400000;
-  const cards = Array.isArray(window.CARDS) ? window.CARDS : [];
+  // The cards chosen in setup (settings.js); none until setup is done.
+  const cards = window.Settings ? Settings.cards() : [];
 
   const inrWhole = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 });
   const inrPaise = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", minimumFractionDigits: 2 });
@@ -52,10 +53,10 @@
 
   /*
    * Storage: { months: { "YYYY-MM": { cardId: { amount, dueDate, paid, updatedAt } } }, auto: { ... } }
-   * `months` holds manual entries; `updatedAt` (ms) decides between a manual edit and a Refresh result.
+   * `months` is from older versions (typed-in amounts) and is ignored; Paid overrides live in settings.js.
    * `auto` is filled by Refresh (gmail.js): { account, txns, statements, scannedFrom, refreshedAt } — the
-   * parsed email records. Bills and unbilled amounts are calculated from them (calc()). An auto bill shows in the
-   * month of its due date unless a manual edit is newer than the newest email behind it.
+   * parsed email records. Bills and unbilled amounts are calculated from them (calc()). A bill shows in the month
+   * of its due date; a Paid override wins until a newer email changes that bill.
    * Everything stays in this browser; Gmail is the source of truth, so Connect + Refresh rebuilds it anywhere.
    */
 
@@ -93,25 +94,54 @@
 
   let state = load();
 
-  // Google Drive sync was removed; drop its saved sign-in.
+  // Keys from the removed Drive sync (older unlock details are carried over by settings.js).
   for (const key of ["vkp-cc-tracker:gdrive-token", "vkp-cc-tracker:gdrive-linked"]) localStorage.removeItem(key);
 
   function save() {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
   }
 
-  function manualEntry(month, id) {
-    return (state.months[month] || {})[id] || null;
+  /*
+   * Card facts from the newest statement that has them (credit limit, statement day, days to pay); cards.js
+   * values are used until a statement has been read. Annual fee and renewal month always come from cards.js.
+   */
+  function statementFacts(id) {
+    let latest = null;
+    let withLimit = null;
+    let withDue = null;
+    for (const s of Object.values(state.auto.statements)) {
+      if (!s || s.card !== id || !s.statementDate) continue;
+      if (!latest || s.statementDate > latest.statementDate) latest = s;
+      if (s.limit > 0 && (!withLimit || s.statementDate > withLimit.statementDate)) withLimit = s;
+      if (s.dueFound && (!withDue || s.statementDate > withDue.statementDate)) withDue = s;
+    }
+    const f = {};
+    if (latest) {
+      f.statementDay = Number(latest.statementDate.slice(8));
+      f.statementFrom = latest.statementDate;
+    }
+    if (withLimit) {
+      f.limit = withLimit.limit;
+      f.limitFrom = withLimit.statementDate;
+    }
+    if (withDue) f.dueDays = Math.round((parseDate(withDue.dueDate) - parseDate(withDue.statementDate)) / DAY_MS);
+    return f;
   }
 
-  // Bills and unbilled amounts from the Refresh records; recalculated after every change (see refresh()).
+  // Bills, unbilled amounts and card facts from the Refresh records; recalculated after every change (refresh()).
   let calcCache = null;
   function calc() {
     if (!calcCache) {
+      const facts = new Map(cards.map((c) => [c.id, Object.assign({}, c, statementFacts(c.id))]));
       const has = Object.keys(state.auto.txns).length || Object.keys(state.auto.statements).length;
-      calcCache = has && window.GmailFetch ? GmailFetch.compute(state.auto, cards) : { bills: {}, unbilled: {} };
+      const result = has && window.GmailFetch ? GmailFetch.compute(state.auto, [...facts.values()]) : { bills: {}, unbilled: {} };
+      calcCache = Object.assign(result, { facts });
     }
     return calcCache;
+  }
+
+  function factsOf(card) {
+    return calc().facts.get(card.id) || card;
   }
 
   function autoBills(id) {
@@ -127,32 +157,20 @@
     return found;
   }
 
-  // What a card shows for a month: the auto bill, unless a manual edit is newer than it.
+  // What a card shows for a month: the bill due that month (from Gmail), with a manual Paid override when that's
+  // newer than the newest email behind the bill.
   function entry(month, id) {
-    const m = manualEntry(month, id);
     const a = autoBill(month, id);
-    if (a && (!m || (Number(m.updatedAt) || 0) < (Number(a.updatedAt) || 0))) {
-      return { amount: String(a.amount), dueDate: a.dueDate, paid: a.paid === true, remaining: a.remaining, source: a.source, bill: a };
-    }
-    const e = m || {};
-    return {
-      amount: typeof e.amount === "string" ? e.amount : "",
-      dueDate: typeof e.dueDate === "string" ? e.dueDate : "",
-      paid: e.paid === true,
-      source: m ? "manual" : "",
-    };
+    if (!a) return { amount: "", dueDate: "", paid: false };
+    const m = Settings.paid(month, id);
+    const override = !!m && typeof m.paid === "boolean" && (Number(m.updatedAt) || 0) > (Number(a.updatedAt) || 0);
+    const paid = override ? m.paid : a.paid === true;
+    const remaining = paid ? 0 : override && !(a.remaining > 0) ? a.amount : a.remaining;
+    return { amount: String(a.amount), dueDate: a.dueDate, paid, remaining, source: a.source, bill: a, manualPaid: override };
   }
 
-  function update(month, id, patch) {
-    const cur = entry(month, id);
-    const next = Object.assign({ amount: cur.amount, dueDate: cur.dueDate, paid: cur.paid }, patch, { updatedAt: Date.now() });
-    (state.months[month] || (state.months[month] = {}))[id] = next;
-    save();
-  }
-
-  function normaliseAmount(raw) {
-    const n = parseFloat(raw);
-    return Number.isFinite(n) && n > 0 ? String(Math.round(n * 100) / 100) : "";
+  function setPaid(month, id, paid) {
+    Settings.setPaid(month, id, paid);
   }
 
   function amountOf(e) {
@@ -163,7 +181,7 @@
   function statusOf(e) {
     if (e.paid) return { tone: "paid", label: "Paid" };
     const due = parseDate(e.dueDate);
-    if (!due) return { tone: "idle", label: e.amount ? "No due date" : "Not set" };
+    if (!due) return { tone: "idle", label: e.amount ? "No due date" : "No bill" };
     const n = daysUntil(due);
     if (n < 0) return { tone: "overdue", label: "Overdue " + plural(-n, "day") };
     if (n === 0) return { tone: "urgent", label: "Due today" };
@@ -180,47 +198,32 @@
     return Number.isFinite(n) && n >= 0 ? n : null;
   }
 
-  // Unpaid amounts for a card across every month. Billed = has a due date, unbilled = no due date yet, plus
-  // transactions since the last statement (from Refresh). For a card that Refresh has data for, manual entries
-  // without a due date in the months it covers are left out unless edited after the last Refresh, since the
-  // transactions now cover that spending.
+  // Unpaid amounts for a card: billed = unpaid bills (any month), unbilled = transactions since the last statement.
   function balanceFor(id) {
     let billed = 0;
-    let unbilled = 0;
     let billedMonths = 0;
     let nextDue = null;
-    const info = calc().unbilled[id];
-    const autoUnbilled = info && info.hasData ? info : null;
-    const coveredFrom = (state.auto.scannedFrom || "").slice(0, 7);
-    const months = new Set(Object.keys(state.months));
+    const months = new Set();
     for (const b of autoBills(id)) if (b.dueDate) months.add(b.dueDate.slice(0, 7));
     for (const month of months) {
       const e = entry(month, id);
-      const a = e.remaining !== undefined ? Math.max(0, Number(e.remaining) || 0) : amountOf(e);
+      const a = Math.max(0, Number(e.remaining) || 0);
       if (e.paid || a <= 0) continue;
+      billed += a;
+      billedMonths++;
       const due = parseDate(e.dueDate);
-      if (due) {
-        billed += a;
-        billedMonths++;
-        if (!nextDue || due < nextDue.date) nextDue = { date: due, amount: a, status: statusOf(e) };
-      } else if (
-        !autoUnbilled ||
-        month < coveredFrom ||
-        (Number((manualEntry(month, id) || {}).updatedAt) || 0) > (Number(state.auto.refreshedAt) || 0)
-      ) {
-        unbilled += a;
-      }
+      if (!nextDue || due < nextDue.date) nextDue = { date: due, amount: a, status: statusOf(e) };
     }
-    if (autoUnbilled) {
-      unbilled += Number(autoUnbilled.amount) || 0;
-      // Refunds since the last statement beyond new spending reduce what's still owed on bills.
-      billed = Math.max(0, billed - (Number(autoUnbilled.credit) || 0));
-    }
-    return { billed, unbilled, total: billed + unbilled, billedMonths, nextDue, auto: autoUnbilled };
+    const info = calc().unbilled[id];
+    const auto = info && info.hasData ? info : null;
+    const unbilled = auto ? Number(auto.amount) || 0 : 0;
+    // Refunds since the last statement beyond new spending reduce what's still owed on bills.
+    if (auto) billed = Math.max(0, billed - (Number(auto.credit) || 0));
+    return { billed, unbilled, total: billed + unbilled, billedMonths, nextDue, auto };
   }
 
   function limitOf(card) {
-    return configNumber(card.limit);
+    return configNumber(factsOf(card).limit);
   }
 
   function feeOf(card) {
@@ -241,7 +244,7 @@
 
   // Next statement generation date; days past the month's end fall on its last day.
   function nextStatement(card) {
-    const d = configNumber(card.statementDay);
+    const d = configNumber(factsOf(card).statementDay);
     if (!d || d < 1 || d > 31) return null;
     const t = today();
     const on = (y, m) => new Date(y, m, Math.min(d, new Date(y, m + 1, 0).getDate()));
@@ -301,34 +304,6 @@
 
   /* ---------- Monthly view (five-card tiles) ---------- */
 
-  function setEditing(card, on) {
-    const t = tiles.get(card.id);
-    t.editing = on;
-    t.el.classList.toggle("is-editing", on);
-    t.amount.disabled = !on;
-    t.due.disabled = !on;
-    if (on) {
-      const e = entry(viewMonth, card.id);
-      t.amount.value = e.amount;
-      t.due.value = e.dueDate;
-      t.amount.focus();
-    }
-  }
-
-  function commit(card) {
-    const t = tiles.get(card.id);
-    update(viewMonth, card.id, { amount: normaliseAmount(t.amount.value), dueDate: t.due.value });
-    setEditing(card, false);
-    refresh();
-    t.editBtn.focus();
-  }
-
-  function cancel(card) {
-    const t = tiles.get(card.id);
-    setEditing(card, false);
-    t.editBtn.focus();
-  }
-
   function renderTile(card) {
     const el = tileTemplate.content.firstElementChild.cloneNode(true);
     const img = el.querySelector(".card-img");
@@ -345,37 +320,20 @@
 
     const t = {
       el,
-      editing: false,
-      amount: el.querySelector(".amount"),
-      due: el.querySelector(".due"),
       amountValue: el.querySelector(".amount-value"),
       dueValue: el.querySelector(".due-value"),
       toggle: el.querySelector(".paid-toggle"),
-      editBtn: el.querySelector(".edit-btn"),
       src: el.querySelector(".src"),
     };
     tiles.set(card.id, t);
 
-    t.editBtn.addEventListener("click", () => setEditing(card, true));
-    el.querySelector(".save-btn").addEventListener("click", () => commit(card));
-    el.querySelector(".cancel-btn").addEventListener("click", () => cancel(card));
-    for (const input of [t.amount, t.due]) {
-      input.addEventListener("keydown", (ev) => {
-        if (ev.key === "Enter") {
-          ev.preventDefault();
-          commit(card);
-        } else if (ev.key === "Escape") {
-          ev.preventDefault();
-          cancel(card);
-        }
-      });
-    }
     t.toggle.addEventListener("click", () => {
-      update(viewMonth, card.id, { paid: !entry(viewMonth, card.id).paid });
+      const e = entry(viewMonth, card.id);
+      if (!e.amount) return;
+      setPaid(viewMonth, card.id, !e.paid);
       refresh();
     });
 
-    setEditing(card, false);
     return el;
   }
 
@@ -390,6 +348,7 @@
       t.el.classList.toggle("is-paid", e.paid);
       t.el.querySelector(".pill").textContent = s.label;
       t.toggle.setAttribute("aria-checked", String(e.paid));
+      t.toggle.disabled = !e.amount;
       t.toggle.querySelector(".paid-text").textContent = e.paid ? "Paid" : "Mark as paid";
 
       t.amountValue.textContent = e.amount ? money(amountOf(e)) : "—";
@@ -414,9 +373,10 @@
       b.source === "pdf" ? "From the " + stmt + " (PDF)" :
       b.source === "email" ? "From the " + stmt + " email" :
       "Sum of " + plural(b.count || 0, "transaction") + " up to " + shortDate.format(parseDate(b.statementDate)) + "; no statement found";
-    if (b.rolled) title += " · unpaid amount carried into the next statement";
-    else if (!b.paid && b.remaining < b.amount) {
-      text += " · " + money(b.remaining) + " left";
+    if (e.manualPaid) title += " · marked " + (e.paid ? "paid" : "unpaid") + " by you";
+    else if (b.rolled) title += " · unpaid amount carried into the next statement";
+    else if (!e.paid && b.remaining < b.amount) {
+      text = "· " + money(b.remaining) + " left";
       title += " · " + money(b.amount - b.remaining) + " paid so far";
     }
     return { text, title };
@@ -424,7 +384,6 @@
 
   function showMonth(key) {
     viewMonth = key;
-    for (const card of cards) setEditing(card, false);
     renderMonthly();
   }
 
@@ -528,7 +487,9 @@
     const limit = limitOf(card);
     const bal = balanceFor(card.id);
 
+    const facts = factsOf(card);
     q("d-limit").textContent = limit === null ? "—" : money(limit);
+    q("d-limit-sub").textContent = facts.limitFrom ? "From statement of " + shortDate.format(parseDate(facts.limitFrom)) : "";
     q("d-outstanding").textContent = money(bal.total);
     q("d-billed").textContent = money(bal.billed);
     q("d-billed-sub").textContent = bal.nextDue
@@ -560,7 +521,7 @@
     const st = nextStatement(card);
     q("d-statement").textContent = st ? shortDate.format(st) : "—";
     q("d-statement-sub").textContent = st
-      ? ordinal(configNumber(card.statementDay)) + " monthly · " + inDays(daysUntil(st)).toLowerCase()
+      ? ordinal(configNumber(facts.statementDay)) + " monthly · " + inDays(daysUntil(st)).toLowerCase()
       : "";
 
     const fee = feeOf(card);
@@ -723,7 +684,6 @@
       if (tab.dataset.view === view) tab.setAttribute("aria-current", "page");
       else tab.removeAttribute("aria-current");
     }
-    if (view !== "monthly") for (const card of cards) setEditing(card, false);
   }
 
   function goTo(next, instant) {
@@ -840,15 +800,13 @@
     refresh();
   });
 
-  /* ---------- Gmail Refresh (optional, see gmail.js) ---------- */
+  /* ---------- Google: connect, Refresh and setup (see gmail.js, settings.js, setup.js) ---------- */
 
   const refreshWrap = $("refresh-wrap");
   const refreshBtn = $("refresh-btn");
   const connectBtn = $("connect-btn");
   const refreshStatus = $("refresh-status");
-  const unlockBtn = $("unlock-open");
-  const unlockDialog = $("unlock-dialog");
-  const unlockForm = $("unlock-form");
+  const settingsBtn = $("settings-open");
   const stamp = new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
   const clock = new Intl.DateTimeFormat("en-IN", { hour: "numeric", minute: "2-digit" });
   let gmailStatus = { state: "idle", text: "" };
@@ -860,24 +818,24 @@
     return "Updated " + (monthKeyOf(d) === monthKeyOf(today()) && d.getDate() === today().getDate() ? clock : stamp).format(d);
   }
 
-  // Not connected: only "Connect Gmail". Connected: the lock (unlock details) and Refresh.
+  // Not connected: "Connect Google". Connected: Refresh. ⚙ (setup) whenever there's a setup.
   function renderGmailStatus() {
     const { state: s, text } = gmailStatus;
     const acct = GmailFetch.account();
     const busy = s === "running";
     refreshWrap.dataset.state = s;
     connectBtn.hidden = !!acct;
-    refreshBtn.hidden = unlockBtn.hidden = !acct;
+    refreshBtn.hidden = !acct;
+    settingsBtn.hidden = !cards.length;
     connectBtn.disabled = refreshBtn.disabled = busy;
     refreshBtn.setAttribute("aria-busy", String(busy && !!acct));
     refreshBtn.title = acct ? "Read bank emails from " + acct + " and update all cards" : "";
     refreshStatus.textContent =
       busy || s === "error" || s === "connected" ? text :
-      !acct ? "Gmail not connected" :
+      !acct ? "Google not connected" :
       s === "done" || s === "warn" ? refreshedText() + " · " + text :
       refreshedText();
-    unlockBtn.toggleAttribute("data-alert", GmailFetch.locked().length > 0);
-    if (unlockDialog.open) renderGmailAccount();
+    settingsBtn.toggleAttribute("data-alert", GmailFetch.locked().length > 0);
   }
 
   // Refresh hands over the updated email records; bills are recalculated from them on render.
@@ -887,114 +845,36 @@
     refresh();
   }
 
-  function renderGmailAccount() {
-    const acct = GmailFetch.account();
-    $("gmail-account").textContent = acct || "Not connected";
-    $("gmail-switch").textContent = acct ? "Switch account" : "Connect Gmail";
-    $("gmail-disconnect").hidden = !acct;
-  }
-
-  function openUnlock() {
-    const u = GmailFetch.getUnlock();
-    unlockForm.elements.name.value = u.name;
-    unlockForm.elements.dob.value = u.dob;
-    unlockForm.elements.mobile.value = u.mobile;
-    unlockForm.elements.pan.value = u.pan;
-    const rows = $("unlock-cards");
-    rows.querySelectorAll(".unlock-row").forEach((r) => r.remove());
-    for (const card of cards) {
-      const c = u.cards[card.id] || {};
-      const row = document.createElement("div");
-      row.className = "unlock-row";
-      row.dataset.card = card.id;
-      const name = document.createElement("span");
-      name.className = "unlock-card";
-      name.textContent = card.bank + " " + card.name;
-      const digits = document.createElement("input");
-      digits.className = "digits";
-      digits.inputMode = "numeric";
-      digits.maxLength = 6;
-      digits.autocomplete = "off";
-      digits.placeholder = "1234";
-      digits.value = c.digits || "";
-      digits.setAttribute("aria-label", card.bank + " " + card.name + " last digits");
-      const pass = document.createElement("input");
-      pass.className = "password";
-      pass.type = "password";
-      pass.autocomplete = "new-password";
-      pass.placeholder = c.learned ? "Found automatically" : "Optional";
-      pass.value = c.password || "";
-      pass.setAttribute("aria-label", card.bank + " " + card.name + " statement password");
-      row.append(name, digits, pass);
-      rows.appendChild(row);
-    }
-    const locked = GmailFetch.locked();
-    const list = $("unlock-locked-list");
-    list.replaceChildren();
-    for (const l of locked) {
-      const card = cards.find((c) => c.id === l.card);
-      const li = document.createElement("li");
-      const head = document.createElement("strong");
-      head.textContent = (card ? card.bank + " " + card.name : l.card) + " · " + shortDate.format(parseDate(l.day));
-      const hint = document.createElement("span");
-      hint.textContent = l.hint || l.subject;
-      li.append(head, hint);
-      list.appendChild(li);
-    }
-    $("unlock-locked").hidden = !locked.length;
-    renderGmailAccount();
-    unlockDialog.showModal();
-  }
-
-  function saveUnlock() {
-    const f = unlockForm.elements;
-    const u = GmailFetch.getUnlock();
-    u.name = f.name.value.trim();
-    u.dob = f.dob.value;
-    u.mobile = f.mobile.value.replace(/\D/g, "");
-    u.pan = f.pan.value.trim().toUpperCase();
-    for (const row of $("unlock-cards").querySelectorAll(".unlock-row")) {
-      const c = u.cards[row.dataset.card] || {};
-      const digits = row.querySelector(".digits").value.replace(/\D/g, "");
-      if (digits !== (c.digits || "")) delete c.learned;
-      c.digits = digits;
-      c.password = row.querySelector(".password").value;
-      u.cards[row.dataset.card] = c;
-    }
-    GmailFetch.setUnlock(u);
-    unlockDialog.close();
-  }
-
   if (window.GmailFetch && GmailFetch.available()) {
     refreshWrap.hidden = false;
     refreshBtn.addEventListener("click", () => GmailFetch.refresh());
     connectBtn.addEventListener("click", () => GmailFetch.connect());
-    unlockBtn.addEventListener("click", openUnlock);
-    $("unlock-save").addEventListener("click", saveUnlock);
-    $("unlock-cancel").addEventListener("click", () => unlockDialog.close());
-    $("gmail-switch").addEventListener("click", () => {
-      unlockDialog.close();
-      GmailFetch.connect();
-    });
-    $("gmail-disconnect").addEventListener("click", () => {
-      if (confirm("Disconnect this Gmail account? Refreshed data stays in the app.")) {
-        GmailFetch.disconnect();
-        renderGmailAccount();
-      }
-    });
-    unlockForm.addEventListener("submit", (ev) => {
-      ev.preventDefault();
-      saveUnlock();
-    });
+    settingsBtn.addEventListener("click", () => Setup.open());
     GmailFetch.init({
-      cards: () => cards,
+      cards: () => cards.map(factsOf),
       getAuto: () => state.auto,
       save: saveAuto,
+      onConnected: (email) => Setup.onConnected(email),
+      // Before reading Gmail, bring the setup up to date with Drive (edits from another device).
+      beforeRun: async () => {
+        try {
+          await Settings.sync();
+          if (Settings.cardsChangedSinceLoad()) {
+            Setup.reloadAndRefresh();
+            return false;
+          }
+        } catch {
+          /* Drive unavailable: carry on with the setup in this browser */
+        }
+        return true;
+      },
       onStatus: (s) => {
         gmailStatus = s;
         renderGmailStatus();
+        Setup.onStatus(s);
       },
     });
     renderGmailStatus();
   }
+  if (window.Setup) Setup.init();
 })();

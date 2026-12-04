@@ -1,7 +1,7 @@
 /*
  * Gmail auto-fill for VKP's CC Tracker. Runs only when Refresh is pressed.
  *
- * Connect: Google's account chooser + consent for the read-only Gmail scope (can be a separate, bank-only account).
+ * Connect: Google's account chooser + consent for read-only Gmail and the app's hidden Drive folder.
  * Refresh: reads the last 3 months of that account's emails and turns them into records:
  *   txns        transaction alerts (debit), refunds/reversals (credit) and payment confirmations (payment)
  *   statements  statement emails: values come from the password-protected PDF (pdf.js, bundled in vendor/pdfjs),
@@ -10,22 +10,24 @@
  * no statement was found), whether they're paid (from payments) and the unbilled amount (transactions since the
  * last statement).
  *
- * Unlock details (name, date of birth, ...) and PDF passwords stay in this browser's localStorage only.
+ * Connecting also grants access to a hidden app-only Drive folder, where settings.js keeps your setup.
  */
 (function () {
   "use strict";
 
   const CLIENT_ID = ((window.CC_CONFIG || {}).googleClientId || "").trim();
-  const SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
+  const GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
+  // The hidden app-only Drive folder, where settings.js keeps your setup.
+  const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.appdata";
+  const SCOPE = GMAIL_SCOPE + " " + DRIVE_SCOPE;
   const API = "https://gmail.googleapis.com/gmail/v1/users/me";
   const GIS_SRC = "https://accounts.google.com/gsi/client";
   const TOKEN_KEY = "vkp-cc-tracker:gmail-token";
   const ACCOUNT_KEY = "vkp-cc-tracker:gmail-account";
-  const UNLOCK_KEY = "vkp-cc-tracker:unlock";
   const SEEN_KEY = "vkp-cc-tracker:gmail-seen";
   const LOCKED_KEY = "vkp-cc-tracker:gmail-locked";
   // Bump when parsing changes so already-read emails are read again.
-  const PARSER_VERSION = 1;
+  const PARSER_VERSION = 3;
   const LOOKBACK_MONTHS = 3;
   const KEEP_DAYS = 400;
   const DAY_MS = 86400000;
@@ -146,21 +148,28 @@
   }
 
   /*
-   * Which card an email is about: the sender's domain (cards.js `senders`), else a sender domain mentioned in the
-   * text (forwarded mail), else the bank's name in the subject/sender. With several cards from one bank, the last
-   * digits in the email decide (needs the digits in Unlock details).
+   * Items (banks, or cards with their bank's senders/name/aliases) an email could be from: the sender's domain,
+   * else a sender domain mentioned in the text (forwarded mail), else the bank's name in the subject/sender.
    */
-  function cardFor(from, subject, text, cards, unlock) {
+  function matchSender(from, subject, text, items) {
     const addr = ((/<([^>]+)>/.exec(from) || [])[1] || from || "").trim().toLowerCase();
     const domain = addr.split("@")[1] || "";
+    const lower = text.toLowerCase();
     const bySender = (c) => (c.senders || []).some((s) => domain === s || domain.endsWith("." + s));
-    const byMention = (c) => (c.senders || []).some((s) => text.toLowerCase().includes("@" + s));
-    const byName = (c) => new RegExp("\\b" + c.bank.replace(/[^A-Za-z0-9]/g, "") + "\\b", "i").test(subject + " " + from);
-    let list = [];
+    const byMention = (c) => (c.senders || []).some((s) => lower.includes("@" + s));
+    const names = (c) => [c.bank || c.name, ...(c.aliases || [])].filter(Boolean);
+    const pattern = (n) => new RegExp("\\b" + n.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s*") + "\\b", "i");
+    const byName = (c) => names(c).some((n) => pattern(n).test(subject + " " + from));
     for (const test of [bySender, byMention, byName]) {
-      list = cards.filter(test);
-      if (list.length) break;
+      const list = items.filter(test);
+      if (list.length) return list;
     }
+    return [];
+  }
+
+  // Which tracked card an email is about. With several cards from one bank, the last digits in the email decide.
+  function cardFor(from, subject, text, cards, unlock) {
+    const list = matchSender(from, subject, text, cards);
     const digits = lastDigits(text);
     if (digits) {
       const known = list.filter((c) => ((unlock.cards || {})[c.id] || {}).digits);
@@ -208,8 +217,6 @@
     m = /last\s+(\w+)\s+digits\s+of\s+(?:your\s+|the\s+)?(?:registered\s+)?mobile/i.exec(hint);
     if (m && wordNum(m[1])) add("mobile", m.index, { n: wordNum(m[1]) });
     else if ((m = /(?:registered\s+)?mobile\s+number/i.exec(hint))) add("mobile", m.index, { n: 10 });
-    m = /(?:first\s+(\w+)\s+(?:characters|letters)\s+of\s+(?:your\s+)?)?\bPAN\b/.exec(hint);
-    if (m) add("pan", m.index, { n: m[1] ? wordNum(m[1]) : 10 });
     return parts.sort((a, b) => a.index - b.index);
   }
 
@@ -240,8 +247,6 @@
         return digits.length >= part.n ? [digits.slice(-part.n)] : [];
       case "mobile":
         return mobile.length >= part.n ? [mobile.slice(-part.n)] : [];
-      case "pan":
-        return unlock.pan ? [String(unlock.pan).toUpperCase().slice(0, part.n)] : [];
       default:
         return [];
     }
@@ -268,7 +273,6 @@
     [{ type: "card", n: 4 }, { type: "dob", formats: ["DDMM", "DDMMYY"] }],
     [{ type: "dob", formats: ["DDMM", "DDMMYY", "DDMMYYYY"] }],
     [{ type: "name", n: 4, case: "any" }, { type: "mobile", n: 4 }],
-    [{ type: "pan", n: 10 }],
   ];
 
   // Passwords to try, best first: one that worked before, the typed one, the hint, then common patterns.
@@ -381,6 +385,8 @@
 
   // Statement amounts always have paise; the look-arounds keep dates like 15.11.2025 from reading as 15.11.
   const AMOUNT_TOKEN = /(?:(?:INR|Rs\.?|₹|`)\s*)?(?<![\d.\/])(-?(?:\d{1,3}(?:,\d{2,3})+|\d+)\.\d{2})(?![.\/\-]?\d)(?:\s*(Cr|CR|Dr|DR)\b)?/g;
+  // Credit limits are often printed without paise ("6,71,000"); grouped or 5+ digits so years don't match.
+  const LIMIT_TOKEN = /(?:(?:INR|Rs\.?|₹|`)\s*)?(?<![\d.\/])((?:\d{1,3}(?:,\d{2,3})+|\d{5,})(?:\.\d{2})?)(?![.\/\-]?\d)/g;
   const LOOSE_AMOUNT_TOKEN = /(?:INR|Rs\.?|₹)\s*(-?[0-9][0-9,]*(?:\.\d{1,2})?)(?:\s*(Cr|CR|Dr|DR)\b)?/g;
   const DATE_TOKEN = new RegExp(
     [
@@ -412,7 +418,12 @@
 
   function tokens(text, type, loose) {
     const out = [];
-    if (type === "amount") {
+    if (type === "limit") {
+      for (const m of text.matchAll(LIMIT_TOKEN)) {
+        const v = toNumber(m[1]);
+        if (v > 0) out.push({ value: round2(v), start: m.index, end: m.index + m[0].length });
+      }
+    } else if (type === "amount") {
       for (const m of text.matchAll(loose ? LOOSE_AMOUNT_TOKEN : AMOUNT_TOKEN)) {
         let v = toNumber(m[1]);
         if (!Number.isFinite(v)) continue;
@@ -444,6 +455,11 @@
     },
     min: { type: "amount", labels: [/min(?:imum)?\.?\s*(?:amount|amt\.?)?\s*(?:due|payable)/i] },
     due: { type: "date", labels: [/(?:payment\s+)?due\s+date/i, /pay\s+by\s+date/i, /payment\s+due\s+on/i, /due\s+by/i] },
+    limit: {
+      type: "limit",
+      labels: [/(?:total\s+)?credit\s+limit/i, /card\s+limit/i],
+      skipIfBefore: /(avail|cash)/i,
+    },
     statementDate: {
       type: "date",
       labels: [/statement\s+(?:generation\s+)?date/i, /date\s+of\s+statement/i, /bill(?:ing)?\s+date/i, /statement\s+dated/i],
@@ -524,6 +540,7 @@
       min: get(FIELDS.min),
       due: get(FIELDS.due),
       statementDate: get(FIELDS.statementDate) || statementPeriodEnd(text),
+      limit: get(FIELDS.limit),
     };
     if (values.total !== null && values.min !== null && values.min > values.total && values.total >= 0) {
       [values.total, values.min] = [values.min, values.total];
@@ -532,7 +549,7 @@
   }
 
   // Picks sensible dates and builds the stored statement record.
-  function statementRecord(values, card, emailDay, source) {
+  function statementRecord(values, card, emailDay, source, at) {
     let statementDate = values.statementDate;
     if (!statementDate || diffDays(emailDay, statementDate) < -1 || diffDays(emailDay, statementDate) > 25) {
       const sd = Number(card.statementDay);
@@ -545,18 +562,20 @@
       }
     }
     let dueDate = values.due;
-    if (!dueDate || diffDays(dueDate, statementDate) < 1 || diffDays(dueDate, statementDate) > 40) {
-      dueDate = addDays(statementDate, Number(card.dueDays) || 18);
-    }
+    const dueFound = !!dueDate && diffDays(dueDate, statementDate) >= 1 && diffDays(dueDate, statementDate) <= 40;
+    if (!dueFound) dueDate = addDays(statementDate, Number(card.dueDays) || 18);
     return {
       card: card.id,
       statementDate,
       dueDate,
       total: values.total,
       min: values.min,
+      limit: values.limit >= 5000 ? values.limit : null,
+      dueFound,
       source,
       day: emailDay,
       v: PARSER_VERSION,
+      at: at || 0,
       parsedAt: Date.now(),
     };
   }
@@ -567,9 +586,11 @@
    * auto: { txns, statements, scannedFrom } → { bills: { cardId: [bill] }, unbilled: { cardId: info } }
    * bill: { statementDate, dueDate, amount, remaining, paid, source: pdf | email | txns, updatedAt, count?, min?, rolled? }
    * unbilled: { amount, credit, count, since, hasData }; credit = refunds since the last statement beyond new spends.
-   * A bill's updatedAt is when the newest email behind it was read, so it's the same on every device and only
-   * changes when new emails change the bill (a manual edit made after that keeps priority).
+   * A bill's updatedAt is when the newest email behind it was sent, so it's the same on every device and when
+   * emails are read again; it only moves when a newer email changes the bill (a later Paid toggle keeps priority).
    */
+  const sentAt = (r) => Number(r.at) || 0;
+
   function compute(auto, cards, today) {
     today = today || todayIso();
     const scannedFrom = auto.scannedFrom || today;
@@ -580,7 +601,7 @@
       const real = [];
       for (const s of Object.values(auto.statements || {})
         .filter((s) => s.card === card.id && s.total !== null && s.statementDate <= today)
-        .sort((a, b) => a.statementDate.localeCompare(b.statementDate) || a.parsedAt - b.parsedAt)) {
+        .sort((a, b) => a.statementDate.localeCompare(b.statementDate) || sentAt(a) - sentAt(b))) {
         // The same statement can arrive twice (resends, reminders); keep the later one.
         const prev = real[real.length - 1];
         if (prev && Math.abs(diffDays(s.statementDate, prev.statementDate)) <= 6) real[real.length - 1] = s;
@@ -613,7 +634,7 @@
           if (t.day <= from || (to && t.day > to) || (t.kind !== "debit" && t.kind !== "credit")) continue;
           amount += t.kind === "debit" ? t.amount : -t.amount;
           count++;
-          at = Math.max(at, Number(t.parsedAt) || 0);
+          at = Math.max(at, sentAt(t));
         }
         return { amount: round2(amount), count, at };
       };
@@ -623,7 +644,7 @@
         const prevEnd = i > 0 ? ends[i - 1].date : null;
         if (end.real) {
           const s = end.real;
-          list.push({ statementDate: s.statementDate, dueDate: s.dueDate, amount: s.total, min: s.min, source: s.source, at: Number(s.parsedAt) || 0, end });
+          list.push({ statementDate: s.statementDate, dueDate: s.dueDate, amount: s.total, min: s.min, source: s.source, at: sentAt(s), end });
         } else if (prevEnd && prevEnd >= scannedFrom) {
           const { amount, count, at } = sum(prevEnd, end.date);
           if (amount > 0) {
@@ -651,7 +672,7 @@
         for (const p of payments) {
           if (p.day > bill.statementDate && (!next || p.day <= next.date)) {
             paidAmount += p.amount;
-            at = Math.max(at, Number(p.parsedAt) || 0);
+            at = Math.max(at, sentAt(p));
           }
         }
         const remaining = round2(Math.max(0, bill.amount - paidAmount));
@@ -696,22 +717,8 @@
     }
   }
 
-  function getUnlock() {
-    const u = readJson(UNLOCK_KEY, {});
-    return { name: u.name || "", dob: u.dob || "", mobile: u.mobile || "", pan: u.pan || "", cards: u.cards || {} };
-  }
-
-  function setUnlock(next) {
-    localStorage.setItem(UNLOCK_KEY, JSON.stringify(next));
-  }
-
-  function rememberPassword(cardId, password) {
-    const u = getUnlock();
-    const c = (u.cards[cardId] = u.cards[cardId] || {});
-    if (c.learned === password) return;
-    c.learned = password;
-    setUnlock(u);
-  }
+  const getUnlock = () => window.Settings.unlock();
+  const rememberPassword = (cardId, password) => window.Settings.rememberPassword(cardId, password);
 
   /* ---------- Gmail sign-in ---------- */
 
@@ -772,11 +779,11 @@
         const next = pending;
         pending = null;
         if (!resp || resp.error || !resp.access_token) {
-          status("error", "Gmail sign-in cancelled");
+          status("error", "Google sign-in cancelled");
           return;
         }
-        if (!google.accounts.oauth2.hasGrantedAllScopes(resp, SCOPE)) {
-          status("error", "Allow \"Read your email\" on Google's screen to connect");
+        if (!google.accounts.oauth2.hasGrantedAllScopes(resp, GMAIL_SCOPE, DRIVE_SCOPE)) {
+          status("error", "Tick both permissions on Google's screen (read email, and the app's own Drive data)");
           return;
         }
         token = { value: resp.access_token, expiresAt: Date.now() + (Number(resp.expires_in) || 3600) * 1000 };
@@ -790,13 +797,15 @@
           if (!email) throw new Error("Couldn't identify the Gmail account");
           localStorage.setItem(ACCOUNT_KEY, email);
           status("connected", "Connected as " + email);
+          if (hooks.onConnected) await hooks.onConnected(email);
         } catch (err) {
-          status("error", err.message || "Couldn't connect to Gmail");
+          if (err instanceof AuthError) status("error", "Google sign-in expired — connect again");
+          else status("error", err.message || "Couldn't connect to Google");
         }
       },
       error_callback: () => {
         pending = null;
-        status("error", "Gmail sign-in cancelled");
+        status("error", "Google sign-in cancelled");
       },
     });
   }
@@ -805,12 +814,14 @@
 
   class AuthError extends Error {}
 
-  async function gmail(path) {
-    const res = await fetch(API + path, { headers: { Authorization: "Bearer " + token.value } });
+  // Authorised request to a Google API (Gmail here, Drive from settings.js).
+  async function api(url, opts) {
+    if (!tokenValid()) throw new AuthError("Google sign-in expired");
+    const res = await fetch(url, Object.assign({}, opts, { headers: Object.assign({}, opts && opts.headers, { Authorization: "Bearer " + token.value }) }));
     if (res.status === 401) {
       token = null;
       localStorage.removeItem(TOKEN_KEY);
-      throw new AuthError("Gmail sign-in expired");
+      throw new AuthError("Google sign-in expired");
     }
     if (res.status === 403) {
       let reason = "";
@@ -819,10 +830,15 @@
       } catch {
         /* ignore */
       }
-      throw new Error(/has not been used|is disabled/i.test(reason) ? "Gmail API isn't enabled in the Google Cloud project" : "Gmail access denied");
+      const which = url.includes("/drive/") ? "Google Drive" : "Gmail";
+      throw new Error(/has not been used|is disabled/i.test(reason) ? which + " API isn't enabled in the Google Cloud project" : which + " access denied");
     }
-    if (!res.ok) throw new Error("Gmail request failed (" + res.status + ")");
-    return res.json();
+    if (!res.ok) throw Object.assign(new Error("Google request failed (" + res.status + ")"), { status: res.status });
+    return res;
+  }
+
+  async function gmail(path) {
+    return (await api(API + path)).json();
   }
 
   async function listIds(q) {
@@ -880,6 +896,7 @@
       from: headers.from || "",
       subject: headers.subject || "",
       text,
+      at: Number(msg.internalDate) || Date.now(),
       day: isoDay(new Date(Number(msg.internalDate) || Date.now())),
       pdfs,
     };
@@ -910,14 +927,14 @@
         const values = extractValues(lines, lines.map((l) => l.text).join("\n"), false);
         if (values.total !== null) {
           if (opened.password) rememberPassword(card.id, opened.password);
-          return { statement: statementRecord(values, card, m.day, "pdf") };
+          return { statement: statementRecord(values, card, m.day, "pdf", m.at) };
         }
       } finally {
         opened.task.destroy();
       }
     }
     const values = extractValues(null, flat(m.text), true);
-    if (values.total !== null) return { statement: statementRecord(values, card, m.day, "email") };
+    if (values.total !== null) return { statement: statementRecord(values, card, m.day, "email", m.at) };
     if (locked) return { locked: { card: card.id, subject: m.subject, day: m.day, hint } };
     return {};
   }
@@ -928,7 +945,7 @@
     const card = cardFor(m.from, m.subject, m.text, cards, unlock);
     if (!card) return {};
     if (c.kind === "statement") return readStatement(m, card, unlock);
-    return { txn: { card: card.id, day: m.day, amount: c.amount, kind: c.kind, v: PARSER_VERSION, parsedAt: Date.now() } };
+    return { txn: { card: card.id, day: m.day, amount: c.amount, kind: c.kind, at: m.at, v: PARSER_VERSION, parsedAt: Date.now() } };
   }
 
   // Runs fn over items, `size` at a time. The first error stops new work and is rethrown once all have settled.
@@ -956,6 +973,7 @@
     if (busy) return;
     busy = true;
     try {
+      if (hooks.beforeRun && (await hooks.beforeRun()) === false) return;
       status("running", "Finding emails…");
       // Always confirm which account the token belongs to: records from different Gmail accounts never mix.
       const email = String((await gmail("/profile")).emailAddress || "").toLowerCase();
@@ -1052,11 +1070,71 @@
     }
   }
 
+  /* ---------- Finding cards (setup) ---------- */
+
+  /*
+   * Lists the credit cards seen in the last 3 months: [{ bank, digits, name, count, statements }]. Reads only each email's
+   * sender, subject and Gmail's short snippet. Card emails are grouped by bank + last 4 digits; statements (which
+   * rarely show digits) are added to the bank's card when it has exactly one. `name` is a known card name
+   * (cards.js presets) seen in those emails.
+   */
+  async function detect(progress) {
+    const banks = window.BANKS || [];
+    const presets = window.CARD_PRESETS || [];
+    const now = new Date();
+    const from = isoDay(new Date(now.getFullYear(), now.getMonth() - LOOKBACK_MONTHS, now.getDate()));
+    const ids = await listIds("after:" + gmailDate(addDays(from, -1)));
+    const found = new Map();
+    let done = 0;
+    await pool(ids, 6, async (id) => {
+      const msg = await gmail("/messages/" + id + "?format=metadata&metadataHeaders=From&metadataHeaders=Subject");
+      const headers = {};
+      for (const h of (msg.payload && msg.payload.headers) || []) headers[h.name.toLowerCase()] = h.value;
+      const subject = headers.subject || "";
+      const sender = headers.from || "";
+      const snippet = htmlToText(msg.snippet || "");
+      if (progress) progress(++done, ids.length);
+      const bank = matchSender(sender, subject, snippet, banks)[0];
+      const c = bank && classify(subject, snippet);
+      if (!c) return;
+      const text = subject + " " + snippet;
+      const digits = c.kind === "statement" ? "" : lastDigits(text);
+      const key = bank.id + "|" + digits;
+      const entry = found.get(key) || { bank: bank.id, digits, count: 0, statements: 0, names: new Map() };
+      entry.count++;
+      if (c.kind === "statement") entry.statements++;
+      for (const p of presets) {
+        if (p.bank === bank.id && new RegExp("\\b" + p.name.replace(/\s+/g, "\\s*") + "\\b", "i").test(text)) {
+          entry.names.set(p.name, (entry.names.get(p.name) || 0) + 1);
+        }
+      }
+      found.set(key, entry);
+    });
+    const all = [...found.values()];
+    const out = [];
+    for (const e of all) {
+      if (!e.digits) {
+        const siblings = all.filter((o) => o.bank === e.bank && o.digits);
+        if (siblings.length === 1) {
+          siblings[0].count += e.count;
+          siblings[0].statements += e.statements;
+          for (const [n, k] of e.names) siblings[0].names.set(n, (siblings[0].names.get(n) || 0) + k);
+        }
+        if (siblings.length) continue;
+      }
+      out.push(e);
+    }
+    return out
+      .map((e) => ({ bank: e.bank, digits: e.digits, count: e.count, statements: e.statements, name: [...e.names].sort((a, b) => b[1] - a[1]).map(([n]) => n)[0] || "" }))
+      .sort((a, b) => b.count - a.count);
+  }
+
   /* ---------- Public API ---------- */
 
   // Both must be called directly from a click so Google's popup isn't blocked.
 
-  // Google's account chooser, then its consent screen asking to read email. Reading starts only on Refresh.
+  // Google's account chooser, then its consent screen (read email + the app's own Drive folder). Emails are read
+  // only on Refresh; setup.js takes over from onConnected.
   function connect() {
     if (busy || !available()) return;
     if (!tokenClient) {
@@ -1116,11 +1194,12 @@
     refresh,
     disconnect,
     account,
-    getUnlock,
-    setUnlock,
+    ready: () => tokenValid(),
+    api,
+    detect,
     locked: () => readJson(LOCKED_KEY, []),
     compute,
     // Exposed for tests.
-    _test: { classify, cardFor, passwordHint, parseHint, passwordCandidates, extractValues, statementRecord, pdfLines, openPdf, readMessage, buildLine },
+    _test: { classify, cardFor, matchSender, passwordHint, parseHint, passwordCandidates, extractValues, statementRecord, pdfLines, openPdf, readMessage, buildLine },
   };
 })();
