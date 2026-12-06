@@ -1351,7 +1351,7 @@ html {
     display: none;
   }
 
-  /* Card row:  [img  Atlas .................. ₹58,250]
+  /* Card row:  [img  Card .................. ₹58,250]
                 [     9% · ₹5,900 · Feb 2027              ] */
   .ledger-row {
     grid-template-columns: 40px auto auto minmax(0, 1fr) auto;

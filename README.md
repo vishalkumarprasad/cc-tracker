@@ -14,7 +14,7 @@ icons jump straight to a page. Pages:
 - **Monthly** — the five cards for one month. Tap the pencil to edit amount/due date, then ✓ (or Enter) to save;
   ✕ (or Esc) cancels. Toggle **paid** directly. Each new month starts empty; ‹ › browse earlier months.
 - **Cards** — one card at a time: available limit, total limit, outstanding, billed, unbilled, next statement and
-  annual fee. ← / → keys switch cards; `#cards/<card-id>` links straight to one. Cards are titled `bank` + `name` from `cards.js` (e.g. "Axis Atlas").
+  annual fee. ← / → keys switch cards; `#cards/<card-id>` links straight to one. Cards are titled `bank` + `name` from `cards.js`.
 
 Billed = unpaid amounts that have a due date (any month). Unbilled = unpaid amounts with no due date yet.
 Everything is saved in the browser's `localStorage` first, so the app always works offline.
